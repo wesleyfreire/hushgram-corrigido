@@ -1,0 +1,152 @@
+# Compila o HushGram 0.0.26 com a correcao do feed Seguindo (pede mais paginas quando os filtros esvaziam o feed).
+# Codigo original: https://github.com/SysAdminDoc/HushGram (GPL-3.0)
+name: Compilar HushGram corrigido
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Baixar o codigo do HushGram 0.0.26
+        uses: actions/checkout@v4
+        with:
+          repository: SysAdminDoc/HushGram
+          ref: v0.0.26
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Aplicar a correcao
+        run: |
+          cat > "$RUNNER_TEMP/fix.patch" <<'FIM_DO_PATCH'
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
+          index 90453dc..0ebc35c 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
+          @@ -80,10 +80,10 @@ public final class HomeNextPage {
+               static final int SHORT_PAGE = 5;
+
+               /** The most next pages asked for in a row while pages keep coming back short. */
+          -    static final int CHAIN_CAP = 3;
+          +    static final int CHAIN_CAP = 6;
+
+               /** The most next pages asked for in a row while Home's list sits at its end, where no scroll would ask (#28). */
+          -    static final int END_CAP = 10;
+          +    static final int END_CAP = 20;
+
+               /** How long after a short page was parsed a build of Home may still ask for the next one, in nanoseconds. */
+               static final long WINDOW_NANOS = 10_000_000_000L;
+          @@ -162,6 +162,9 @@ public final class HomeNextPage {
+               /** Set once the report has counted {@link #CAPPED} for the current chain. Tests clear it. */
+               static volatile boolean capCounted;
+
+          +    /** Items kept by the short pages since the chain last started over or made progress. */
+          +    static volatile int keptInChain;
+          +
+               /** Set while a request is posted to the main thread and hasn't run yet. Tests clear it. */
+               static volatile boolean posted;
+
+          @@ -256,6 +259,7 @@ public final class HomeNextPage {
+                       if (read > lost) holdSince = 0;
+                       long number = ++pages;
+                       if (read - lost >= SHORT_PAGE) {
+          +                keptInChain = 0;
+                           chain = 0;
+                           capCounted = false;
+                           shortPage = 0;
+          @@ -266,9 +270,18 @@ public final class HomeNextPage {
+                           return;
+                       }
+                       if (!ours && quiet()) {
+          +                keptInChain = 0;
+                           chain = 0;
+                           capCounted = false;
+                       }
+          +            // Several short pages that together kept a page's worth are progress, so a list at its end
+          +            // may go on asking. The chain only drops back to CHAIN_CAP: a list that still scrolls asks
+          +            // no more than before, so this can't page on and on by itself (#579).
+          +            keptInChain += Math.max(0, read - lost);
+          +            if (keptInChain >= SHORT_PAGE) {
+          +                keptInChain = 0;
+          +                if (chain > CHAIN_CAP) chain = CHAIN_CAP;
+          +            }
+                       shortPageAt = clock.getAsLong();
+                       shortPage = number;
+                       Logger.printDebug(() -> "Home next page: a page kept " + (read - lost) + " of its " + read + " items");
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
+          index 22e1d64..8e7d3eb 100644
+          --- a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
+          @@ -158,6 +158,7 @@ public class HomeNextPageTest {
+                   HomeNextPage.requestAt = 0;
+                   HomeNextPage.waitingForOurs = false;
+                   HomeNextPage.capCounted = false;
+          +        HomeNextPage.keptInChain = 0;
+                   HomeNextPage.posted = false;
+                   HomeNextPage.latest = null;
+                   HomeNextPage.home = null;
+          @@ -811,7 +812,7 @@ public class HomeNextPageTest {
+               public void atTheEndOfHomesListItAsksPastTheCapUpToItsOwn() {
+                   end = 1;
+                   for (int page = 1; page <= HomeNextPage.END_CAP + 1; page++) {
+          -            shortPage();
+          +            HomeNextPage.pageParsed(5, 5);
+                       build();
+                       assertEquals("page " + page, Math.min(page, HomeNextPage.END_CAP), asks.size());
+                   }
+          @@ -819,6 +820,26 @@ public class HomeNextPageTest {
+                   assertEquals(HomeNextPage.END_CAP, counted(HomeNextPage.ASKED));
+               }
+
+          +    /** Short pages that keep a post each still fill the feed, so a list at its end goes on past END_CAP. */
+          +    @Test
+          +    public void shortPagesThatKeepPostsLetAListAtItsEndGoOnAsking() {
+          +        end = 1;
+          +        int pages = HomeNextPage.END_CAP * 2;
+          +        for (int page = 1; page <= pages; page++) {
+          +            shortPage();
+          +            build();
+          +        }
+          +        assertEquals(pages, asks.size());
+          +
+          +        // Once the list scrolls again, it waits for the scroll.
+          +        end = 0;
+          +        for (int page = 0; page < 5; page++) {
+          +            shortPage();
+          +            build();
+          +        }
+          +        assertEquals(pages, asks.size());
+          +    }
+          +
+               /** Past the cap, a list that still scrolls, or one that can't say, waits for the scroll as before. */
+               @Test
+               public void pastTheCapAListThatScrollsOrCantSayWaitsForTheScroll() {
+          FIM_DO_PATCH
+          git apply --verbose "$RUNNER_TEMP/fix.patch"
+          git diff --stat
+
+      - name: Compilar
+        run: |
+          bash ./gradlew --no-daemon :patches:generatePatchesList
+          bash ./gradlew --no-daemon :patches:buildAndroid
+
+      - name: Guardar o arquivo .mpp
+        uses: actions/upload-artifact@v4
+        with:
+          name: hushgram-corrigido
+          path: patches/build/release/*.mpp
+          if-no-files-found: error
+
+      - name: Testar a parte alterada
+        run: bash ./gradlew --no-daemon :extensions:instagram:testDebugUnitTest --tests '*HomeNextPageTest'
