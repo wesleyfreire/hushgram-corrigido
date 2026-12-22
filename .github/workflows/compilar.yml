@@ -39,10 +39,18 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/fix.patch" <<'FIM_DO_PATCH'
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
-          index 90453dc..0ebc35c 100644
+          index 90453dc..b192b4f 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
-          @@ -80,10 +80,10 @@ public final class HomeNextPage {
+          @@ -10,6 +10,7 @@ import androidx.annotation.Nullable;
+
+           import java.lang.ref.WeakReference;
+           import java.util.HashMap;
+          +import java.util.Map;
+           import java.util.function.BiConsumer;
+           import java.util.function.Consumer;
+           import java.util.function.Function;
+          @@ -80,10 +81,10 @@ public final class HomeNextPage {
                static final int SHORT_PAGE = 5;
 
                /** The most next pages asked for in a row while pages keep coming back short. */
@@ -55,7 +63,7 @@ jobs:
 
                /** How long after a short page was parsed a build of Home may still ask for the next one, in nanoseconds. */
                static final long WINDOW_NANOS = 10_000_000_000L;
-          @@ -162,6 +162,9 @@ public final class HomeNextPage {
+          @@ -162,6 +163,9 @@ public final class HomeNextPage {
                /** Set once the report has counted {@link #CAPPED} for the current chain. Tests clear it. */
                static volatile boolean capCounted;
 
@@ -65,7 +73,7 @@ jobs:
                /** Set while a request is posted to the main thread and hasn't run yet. Tests clear it. */
                static volatile boolean posted;
 
-          @@ -256,6 +259,7 @@ public final class HomeNextPage {
+          @@ -256,6 +260,7 @@ public final class HomeNextPage {
                        if (read > lost) holdSince = 0;
                        long number = ++pages;
                        if (read - lost >= SHORT_PAGE) {
@@ -73,7 +81,7 @@ jobs:
                            chain = 0;
                            capCounted = false;
                            shortPage = 0;
-          @@ -266,9 +270,18 @@ public final class HomeNextPage {
+          @@ -266,9 +271,18 @@ public final class HomeNextPage {
                            return;
                        }
                        if (!ours && quiet()) {
@@ -92,8 +100,45 @@ jobs:
                        shortPageAt = clock.getAsLong();
                        shortPage = number;
                        Logger.printDebug(() -> "Home next page: a page kept " + (read - lost) + " of its " + read + " items");
+          @@ -445,7 +459,7 @@ public final class HomeNextPage {
+                       }
+                       chain++;
+                       waitingForOurs = true;
+          -            asker.accept(policy, new HashMap<String, String>());
+          +            asker.accept(policy, extras(source));
+                       HookStatus.counted(FamilyNames.FEED_SUGGESTIONS, ASKED);
+                       Logger.printDebug(() -> "Home next page: asked for the next page after a short one (" + chain + " in a row"
+                               + (atEnd ? ", Home's list at its end)" : ")"));
+          @@ -457,6 +471,18 @@ public final class HomeNextPage {
+                   }
+               }
+
+          +    /**
+          +     * The extra parameters of a request made here for a feed paging [source]. A request asked for
+          +     * outside Instagram's own scroll was logged leaving with no paging source while Home was on
+          +     * Following, which asks for For you's posts, so Following's is named here.
+          +     */
+          +    static Map<String, String> extras(@Nullable String source) {
+          +        Map<String, String> extras = new HashMap<>();
+          +        if (FOLLOWING.equals(source)) extras.put(HiddenAccounts.PAGINATION_SOURCE, HiddenAccounts.FOLLOWING_SOURCE);
+          +        Logger.printDebug(() -> "Home next page: asking for a page of " + source + " with " + extras);
+          +        return extras;
+          +    }
+          +
+               /** Numbers the request just made and has {@link #watch} check on it. */
+               private static void requested() {
+                   long request = ++requests;
+          @@ -497,7 +523,7 @@ public final class HomeNextPage {
+                       if (end != 1 || chain >= END_CAP) return;
+                       chain++;
+                       waitingForOurs = true;
+          -            asker.accept(policy, new HashMap<String, String>());
+          +            asker.accept(policy, extras(sources.apply(feed)));
+                       HookStatus.counted(FamilyNames.FEED_SUGGESTIONS, ASKED);
+                       int asked = chain;
+                       Logger.printDebug(() -> "Home next page: asked again, no page answered the last request (" + asked
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
-          index 22e1d64..8e7d3eb 100644
+          index 22e1d64..c3fa966 100644
           --- a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
           +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
           @@ -158,6 +158,7 @@ public class HomeNextPageTest {
@@ -104,7 +149,15 @@ jobs:
                    HomeNextPage.posted = false;
                    HomeNextPage.latest = null;
                    HomeNextPage.home = null;
-          @@ -811,7 +812,7 @@ public class HomeNextPageTest {
+          @@ -588,6 +589,7 @@ public class HomeNextPageTest {
+                   shortPage();
+                   build();
+                   assertEquals("the first load's short page", 1, asks.size());
+          +        assertEquals("names Following's paging source", "following", ((Map<?, ?>) asks.get(0)).get("pagination_source"));
+                   assertTrue(HomeNextPage.asksFor("homecoming_following"));
+
+                   clear();
+          @@ -811,7 +813,7 @@ public class HomeNextPageTest {
                public void atTheEndOfHomesListItAsksPastTheCapUpToItsOwn() {
                    end = 1;
                    for (int page = 1; page <= HomeNextPage.END_CAP + 1; page++) {
@@ -113,7 +166,7 @@ jobs:
                        build();
                        assertEquals("page " + page, Math.min(page, HomeNextPage.END_CAP), asks.size());
                    }
-          @@ -819,6 +820,26 @@ public class HomeNextPageTest {
+          @@ -819,6 +821,26 @@ public class HomeNextPageTest {
                    assertEquals(HomeNextPage.END_CAP, counted(HomeNextPage.ASKED));
                }
 
