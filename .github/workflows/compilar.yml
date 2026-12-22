@@ -13,11 +13,17 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest  # o autor compila no Windows; os checksums dele sao de la
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 60
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - name: Manter as quebras de linha originais
+        run: git config --global core.autocrlf false
+
       - name: Baixar o codigo do HushGram 0.0.26
         uses: actions/checkout@v4
         with:
