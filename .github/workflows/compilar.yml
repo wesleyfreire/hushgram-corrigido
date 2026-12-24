@@ -39,15 +39,15 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/fix.patch" <<'FIM_DO_PATCH'
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
-          index 90453dc..10ac66e 100644
+          index 90453dc..64f77c6 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
-          @@ -80,10 +80,10 @@ public final class HomeNextPage {
+          @@ -80,16 +80,16 @@ public final class HomeNextPage {
                static final int SHORT_PAGE = 5;
 
                /** The most next pages asked for in a row while pages keep coming back short. */
           -    static final int CHAIN_CAP = 3;
-          +    static final int CHAIN_CAP = 6;
+          +    static final int CHAIN_CAP = 10;
 
                /** The most next pages asked for in a row while Home's list sits at its end, where no scroll would ask (#28). */
           -    static final int END_CAP = 10;
@@ -55,6 +55,13 @@ jobs:
 
                /** How long after a short page was parsed a build of Home may still ask for the next one, in nanoseconds. */
                static final long WINDOW_NANOS = 10_000_000_000L;
+
+               /** How long after a short page {@link #settle} checks whether a build decided it, in milliseconds. */
+          -    static final long SETTLE_MS = 1_500L;
+          +    static final long SETTLE_MS = 200L;
+
+               /** How long after a request {@link #watch} checks whether a page answered it, in milliseconds. */
+               static final long ANSWER_MS = 4_000L;
           @@ -103,6 +103,9 @@ public final class HomeNextPage {
                /** Following's paging source, the feed Home's switcher calls FOLLOWING (#1073). */
                static final String FOLLOWING = "homecoming_following";
@@ -65,6 +72,15 @@ jobs:
                /** The paging source of the suggested posts For you pages in once the posts from accounts you follow run out. */
                static final String SUGGESTED = "feed_recs";
 
+          @@ -113,7 +116,7 @@ public final class HomeNextPage {
+               static final String CAPPED = "chain stopped at its cap";
+
+               /** How long an emptied Home keeps Instagram's loading row while its next page is on its way, in nanoseconds. */
+          -    static final long HOLD_NANOS = 6_000_000_000L;
+          +    static final long HOLD_NANOS = 45_000_000_000L;
+
+               /** The report's count of empty Homes that kept the loading row for their next page. */
+               static final String HELD = "empty Home kept the loading row for its next page";
           @@ -162,6 +165,9 @@ public final class HomeNextPage {
                /** Set once the report has counted {@link #CAPPED} for the current chain. Tests clear it. */
                static volatile boolean capCounted;
@@ -231,7 +247,7 @@ jobs:
       - name: Guardar o arquivo .mpp
         uses: actions/upload-artifact@v4
         with:
-          name: hushgram-corrigido-v3
+          name: hushgram-corrigido-v4
           path: patches/build/release/*.mpp
           if-no-files-found: error
 
