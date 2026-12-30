@@ -38,6 +38,89 @@ jobs:
       - name: Aplicar a correcao
         run: |
           cat > "$RUNNER_TEMP/fix.patch" <<'FIM_DO_PATCH'
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/download/StoryGridMedia.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/download/StoryGridMedia.java
+          new file mode 100644
+          index 000000000..becccdb33
+          --- /dev/null
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/download/StoryGridMedia.java
+          @@ -0,0 +1,77 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.download;
+          +
+          +import android.net.Uri;
+          +import android.view.View;
+          +
+          +import androidx.annotation.Nullable;
+          +
+          +import java.util.List;
+          +
+          +/** What the grid of a person's stories reads off each story's Media. Reads only what Instagram already sent. */
+          +public final class StoryGridMedia {
+          +    private StoryGridMedia() {
+          +    }
+          +
+          +    /** The address of the smallest picture of [media] at least [width] pixels wide, else its widest, or null. */
+          +    @Nullable
+          +    public static String picture(Object media, int width) {
+          +        return pick(StoryDownload.pictures(media), width);
+          +    }
+          +
+          +    @Nullable
+          +    static String pick(List<MediaSave.Rendition> sizes, int width) {
+          +        MediaSave.Rendition best = null;
+          +        for (MediaSave.Rendition size : sizes) {
+          +            if (best == null) best = size;
+          +            else if (best.width < width ? size.width > best.width : size.width >= width && size.width < best.width) best = size;
+          +        }
+          +        return best == null ? null : best.url;
+          +    }
+          +
+          +    /** The address of [media]'s video as one file, or null for a photo or a video that has none. */
+          +    @Nullable
+          +    public static String video(Object media) {
+          +        return ExternalPlayer.address(media);
+          +    }
+          +
+          +    /** Whether [media] was posted as a video. */
+          +    public static boolean isVideo(Object media) {
+          +        Integer type = InstagramMedia.mediaType(media);
+          +        return type != null && type == 2 && !Boolean.TRUE.equals(InstagramMedia.storyImageWithMusic(media));
+          +    }
+          +
+          +    /** How long [media]'s video lasts in whole seconds, or 0. */
+          +    public static int seconds(Object media) {
+          +        Double length = InstagramMedia.videoDuration(media);
+          +        return length == null ? 0 : (int) Math.round(length);
+          +    }
+          +
+          +    /** When [media] was posted, in seconds, or 0. */
+          +    public static long postedAt(Object media) {
+          +        Long at = InstagramMedia.takenAt(media);
+          +        return at == null ? 0 : at;
+          +    }
+          +
+          +    /** The username [media] was posted by, or "". */
+          +    public static String owner(Object media) {
+          +        Object user = InstagramMedia.owner(media);
+          +        String name = user == null ? null : InstagramMedia.username(user);
+          +        return name == null ? "" : name;
+          +    }
+          +
+          +    /** The link of [media] as a story, or null. */
+          +    @Nullable
+          +    public static Uri link(Object media) {
+          +        String link = ExternalDownload.storyLink(media);
+          +        return link == null ? null : Uri.parse(link);
+          +    }
+          +
+          +    /** Saves [media] the way the story Download button does, asking under [button] where it asks. */
+          +    public static void save(View button, Object media) {
+          +        StoryDownload.saveStory(button, media);
+          +    }
+          +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/FollowingMix.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/FollowingMix.java
           index 1fc4cec11..bcf50cf3a 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/FollowingMix.java
@@ -505,7 +588,7 @@ jobs:
           +    }
           +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
-          index c1bab35d8..835a7ff3c 100644
+          index c1bab35d8..03ab1022b 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
           @@ -160,7 +160,7 @@ public enum PatchFamily {
@@ -517,11 +600,20 @@ jobs:
                        Settings.HIDE_STORIES_TRAY, Settings.KEEP_TRAY_IN_FEED, Settings.HIDE_MUSIC_CARD, Settings.HIDE_STORY_SUGGESTIONS,
                        Settings.HIDE_ADD_YOURS_CARDS, Settings.FILTER_TRAY_BY_BADGE),
                STORY_RING(FamilyNames.STORY_RING, "storyRingSize", null, Settings.STORY_RING, Settings.HIDE_OTHER_STORY_RINGS,
+          @@ -405,7 +405,7 @@ public enum PatchFamily {
+               REEL_ORIGIN(FamilyNames.REEL_ORIGIN, "reelOrigin", null, Settings.FIND_REEL_ORIGIN,
+                       Settings.FIND_REEL_ORIGIN_ON_TAP),
+               STORY_DOWNLOAD(FamilyNames.STORY_DOWNLOAD, "storyDownload", null, Settings.DOWNLOAD_STORIES,
+          -            Settings.DOWNLOAD_BUTTON_ON_STORIES, Settings.STORY_HIGHLIGHT_COVER, Settings.TEXT_BUTTON_ON_STORIES,
+          +            Settings.DOWNLOAD_BUTTON_ON_STORIES, Settings.STORY_GRID, Settings.STORY_GRID_BUTTON, Settings.STORY_HIGHLIGHT_COVER, Settings.TEXT_BUTTON_ON_STORIES,
+                       Settings.STORY_COPY_TEXT_IN_MENU),
+               VIDEO_DOWNLOAD(FamilyNames.VIDEO_DOWNLOAD, "videoDownload", null, Settings.DOWNLOAD_VIDEOS, Settings.DOWNLOAD_PHOTOS,
+                       Settings.POST_DETAILS, Settings.POST_MENU_BLOCK, Settings.POST_MENU_SPEED,
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
-          index 1de78b849..7785fcd55 100644
+          index 1de78b849..397dc4394 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
-          @@ -2006,6 +2006,13 @@ public class Settings extends BaseSettings {
+          @@ -2006,6 +2006,22 @@ public class Settings extends BaseSettings {
                public static final BooleanSetting HIDE_MUTED_STORIES =
                        new BooleanSetting("hushgram_hide_muted_stories", FALSE);
            
@@ -532,11 +624,20 @@ jobs:
           +    public static final BooleanSetting MUTED_STORIES_BUTTON =
           +            new BooleanSetting("hushgram_muted_stories_button", TRUE);
           +
+          +    /**
+          +     * A person's stories open as a grid of all of them ({@link app.hushgram.extension.instagram.stories.StoryGrid}).
+          +     * On to start in this build.
+          +     */
+          +    public static final BooleanSetting STORY_GRID = new BooleanSetting("hushgram_story_grid", TRUE);
+          +
+          +    /** A button at the top of a story that opens the same grid. On to start in this build. */
+          +    public static final BooleanSetting STORY_GRID_BUTTON = new BooleanSetting("hushgram_story_grid_button", TRUE);
+          +
                /**
                 * Business and creator accounts, left out of the stories tray at the top of Home and the story
                 * viewer it opens ({@link app.hushgram.extension.instagram.stories.TrayAccounts}, #940). Off to start.
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
-          index 7fe440d12..1692a387e 100644
+          index 7fe440d12..76fd33004 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
           @@ -81,6 +81,9 @@ final class StoriesCategory {
@@ -549,6 +650,17 @@ jobs:
                        }
                        if (PatchFamily.trayPagesInBuild()) {
                            stories.add(toggle(context, Settings.HIDE_PAGE_STORIES, L10n.t("Hide stories from business and creator accounts"),
+          @@ -344,6 +347,10 @@ final class StoriesCategory {
+                                       + "that live's viewer list. Other lives stay hidden.")));
+                   }
+                   if (build.contains(PatchFamily.STORY_DOWNLOAD)) {
+          +            stories.add(toggle(context, Settings.STORY_GRID, "Abrir stories em grade",
+          +                    "Ao tocar em uma pessoa, mostra todos os stories dela de uma vez, para voc\u00EA escolher qual ver."));
+          +            stories.add(toggle(context, Settings.STORY_GRID_BUTTON, "Bot\u00E3o da grade no story",
+          +                    "P\u00F5e no topo de cada story um bot\u00E3o que abre a grade."));
+                       stories.add(toggle(context, Settings.DOWNLOAD_STORIES, L10n.t("Download on stories"),
+                               L10n.t("Adds Download to the menu of anyone's story, photo or video, saved at your download quality. "
+                                       + "Off or paused, Instagram's own menu returns.")));
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java
           new file mode 100644
           index 000000000..ca26784c1
@@ -692,6 +804,936 @@ jobs:
           +        controller = new WeakReference<>(null);
           +    }
           +}
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryDownloadButton.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryDownloadButton.java
+          index baccd4c97..6638ea836 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryDownloadButton.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryDownloadButton.java
+          @@ -157,6 +157,7 @@ public final class StoryDownloadButton {
+                   show(item, holder, reel, session, PATCHED, StoryDownloadButton::onTheStory, StoryButtonRows::byThumb,
+                           StoryDownload::saveStory, StoryDownload::askWithRows);
+                   StoryTextButton.bind(item, holder, PATCHED, StoryTextButton::switchedOn);
+          +        StoryGrid.bound(item, holder, reel, session);
+               }
+           
+               static void bind(@Nullable Object item, @Nullable Object holder, Reader reader, BooleanSupplier on,
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
+          new file mode 100644
+          index 000000000..05be2669f
+          --- /dev/null
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
+          @@ -0,0 +1,331 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.stories;
+          +
+          +import android.app.Activity;
+          +import android.content.Context;
+          +import android.graphics.Canvas;
+          +import android.graphics.Color;
+          +import android.graphics.ColorFilter;
+          +import android.graphics.Paint;
+          +import android.graphics.PixelFormat;
+          +import android.graphics.Rect;
+          +import android.graphics.drawable.Drawable;
+          +import android.view.View;
+          +import android.widget.ImageView;
+          +import android.widget.LinearLayout;
+          +
+          +import androidx.annotation.NonNull;
+          +import androidx.annotation.Nullable;
+          +
+          +import java.lang.ref.WeakReference;
+          +import java.util.ArrayList;
+          +import java.util.List;
+          +import java.util.function.Predicate;
+          +
+          +import app.hushgram.extension.instagram.settings.FamilyNames;
+          +import app.hushgram.extension.instagram.settings.Settings;
+          +import app.hushgram.extension.shared.Logger;
+          +import app.hushgram.extension.shared.ResourceIdCache;
+          +import app.hushgram.extension.shared.Utils;
+          +import app.hushgram.extension.shared.diagnostics.HookStatus;
+          +
+          +/**
+          + * All of a person's stories at once, as a grid over the story viewer ({@link StoryGridScreen}). It
+          + * opens by itself the first time a story viewer shows a reel of two or more stories, once per viewer,
+          + * and from a button at the top of a story any time after that. The stories come from the list the
+          + * viewer already holds, read the way the Download button's Save all reads it, so nothing is asked of
+          + * Instagram but the pictures.
+          + *
+          + * <p>{@link StoryDownloadButton#bind} hands over each story it's told of, and {@link StoryListHold}
+          + * says which viewer is in front. The viewer binds the people on either side ahead of time, so the reel
+          + * taken is the one whose header is really on screen. Your own story opens as it always has. The story
+          + * under the grid is paused while the grid is up.
+          + */
+          +public final class StoryGrid {
+          +    static final String ROUTE = FamilyNames.STORY_DOWNLOAD;
+          +    static final String HOOK = "story grid";
+          +    static final String OPENED = "story grid opened";
+          +    static final String TAPPED = "story grid button tapped";
+          +
+          +    /** How long after a bind the first look at the screen is, and the wait between looks. */
+          +    static final long LOOK_MS = 120;
+          +    static final int LOOKS = 20;
+          +    /** How long after a link out of the grid a viewer opens without it. */
+          +    static final long QUIET_MS = 10_000;
+          +
+          +    private static final int KEPT = 8;
+          +    private static final ResourceIdCache IDS = new ResourceIdCache();
+          +
+          +    /** A story header the viewer bound, and the reel it's for. */
+          +    static final class Bound {
+          +        final WeakReference<View> root;
+          +        final WeakReference<Object> media;
+          +        final WeakReference<Object> reel;
+          +        final WeakReference<Object> session;
+          +
+          +        Bound(View root, Object media, Object reel, Object session) {
+          +            this.root = new WeakReference<>(root);
+          +            this.media = new WeakReference<>(media);
+          +            this.reel = new WeakReference<>(reel);
+          +            this.session = new WeakReference<>(session);
+          +        }
+          +    }
+          +
+          +    /** Opens the grid. Tests stand in. */
+          +    interface Opener {
+          +        void open(Activity activity, @Nullable Object viewer, List<Object> stories, View root);
+          +    }
+          +
+          +    static Opener opener = StoryGridScreen::open;
+          +    static StoryDownloadButton.Reader reader = StoryDownloadButton.PATCHED;
+          +    static Predicate<View> onScreen = StoryGrid::onScreen;
+          +
+          +    private static final List<Bound> RECENT = new ArrayList<>();
+          +    private static WeakReference<Object> offered = new WeakReference<>(null);
+          +    private static boolean pending;
+          +    private static int looks;
+          +    private static long quietUntil;
+          +
+          +    private StoryGrid() {
+          +    }
+          +
+          +    static boolean on() {
+          +        return Utils.settingsReady() && Settings.STORY_GRID.get();
+          +    }
+          +
+          +    static boolean buttonOn() {
+          +        return Utils.settingsReady() && Settings.STORY_GRID_BUTTON.get();
+          +    }
+          +
+          +    /** A story header was bound for [item] of [reel]. Main thread. Never throws. */
+          +    static void bound(@Nullable Object item, @Nullable Object holder, @Nullable Object reel, @Nullable Object session) {
+          +        try {
+          +            boolean auto = on();
+          +            boolean button = buttonOn();
+          +            View root = holder == null ? null : reader.itemView(holder);
+          +            if (root == null) return;
+          +            Object media = item == null || reel == null || session == null || (!auto && !button) ? null : reader.media(item);
+          +            Bound bound = media == null ? null : new Bound(root, media, reel, session);
+          +            RECENT.removeIf(old -> old.root.get() == null || old.root.get() == root);
+          +            if (bound != null) {
+          +                RECENT.add(bound);
+          +                if (RECENT.size() > KEPT) RECENT.remove(0);
+          +            }
+          +            placeButton(root, button ? bound : null);
+          +            if (auto && bound != null) look();
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, HOOK, failure);
+          +        }
+          +    }
+          +
+          +    /** [viewer] has just come to the front. Never throws. */
+          +    static void viewerShown(Object viewer) {
+          +        try {
+          +            StoryGridScreen.viewerShown(viewer);
+          +            if (on()) look();
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, HOOK, failure);
+          +        }
+          +    }
+          +
+          +    /** The next viewer, opened by a link out of the grid, opens as Instagram has it. */
+          +    static void quiet() {
+          +        quietUntil = System.currentTimeMillis() + QUIET_MS;
+          +    }
+          +
+          +    private static void look() {
+          +        looks = 0;
+          +        if (pending) return;
+          +        pending = true;
+          +        Utils.runOnMainThreadDelayed(StoryGrid::looked, LOOK_MS);
+          +    }
+          +
+          +    static void looked() {
+          +        pending = false;
+          +        try {
+          +            Object viewer = StoryListHold.viewer();
+          +            if (viewer == null || viewer == offered.get() || !on() || StoryGridScreen.isOpen()) return;
+          +            Bound front = front();
+          +            if (front == null) {
+          +                if (++looks >= LOOKS) return;
+          +                pending = true;
+          +                Utils.runOnMainThreadDelayed(StoryGrid::looked, LOOK_MS);
+          +                return;
+          +            }
+          +            offered = new WeakReference<>(viewer);
+          +            boolean quiet = System.currentTimeMillis() < quietUntil;
+          +            quietUntil = 0;
+          +            View root = front.root.get();
+          +            if (quiet || root == null || yours(root)) return;
+          +            List<Object> stories = stories(front);
+          +            if (stories.size() < 2) return;
+          +            show(viewer, front, stories);
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, HOOK, failure);
+          +        }
+          +    }
+          +
+          +    private static void show(@Nullable Object viewer, Bound bound, List<Object> stories) {
+          +        View root = bound.root.get();
+          +        if (root == null || stories.isEmpty()) return;
+          +        Activity activity = StoryGridScreen.activityOf(root.getContext());
+          +        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+          +        opener.open(activity, viewer, stories, root);
+          +        HookStatus.counted(ROUTE, OPENED);
+          +        Logger.printDebug(() -> "Story grid: opened with " + stories.size() + " stories");
+          +    }
+          +
+          +    /** The bound header on screen, or null while none is. */
+          +    @Nullable
+          +    private static Bound front() {
+          +        for (int i = RECENT.size() - 1; i >= 0; i--) {
+          +            View root = RECENT.get(i).root.get();
+          +            if (root != null && onScreen.test(root)) return RECENT.get(i);
+          +        }
+          +        return null;
+          +    }
+          +
+          +    /** Whether most of [root] is really on screen, rather than a page to one side of it. */
+          +    static boolean onScreen(View root) {
+          +        if (!root.isAttachedToWindow() || !root.isShown() || root.getWidth() == 0) return false;
+          +        Rect seen = new Rect();
+          +        return root.getGlobalVisibleRect(seen) && seen.width() >= root.getWidth() * 0.7f
+          +                && seen.height() >= root.getHeight() * 0.5f;
+          +    }
+          +
+          +    /** Whether [root] shows your own story, whose own toolbar (Activity to More) is under it. */
+          +    private static boolean yours(View root) {
+          +        int id = IDS.resolve(root.getResources(), Utils.resourcePackage(root.getContext()), StoryButtonRows.SELF, false);
+          +        View self = id == 0 ? null : root.findViewById(id);
+          +        return self != null && self.isShown();
+          +    }
+          +
+          +    /** The Media of each story of [bound]'s reel, in the order the viewer plays them. */
+          +    static List<Object> stories(Bound bound) {
+          +        List<Object> stories = new ArrayList<>();
+          +        Object reel = bound.reel.get();
+          +        Object session = bound.session.get();
+          +        List<?> items = reel == null || session == null ? null : reader.items(reel, session);
+          +        if (items == null) return stories;
+          +        for (Object item : new ArrayList<>(items)) {
+          +            Object media = item == null ? null : reader.media(item);
+          +            if (media != null) stories.add(media);
+          +        }
+          +        return stories;
+          +    }
+          +
+          +    // ---- the button on a story ---------------------------------------------------------------------
+          +
+          +    private static void placeButton(View root, @Nullable Bound bound) {
+          +        int id = IDS.resolve(root.getResources(), Utils.resourcePackage(root.getContext()), StoryDownloadButton.CONTAINER, false);
+          +        View found = id == 0 ? null : root.findViewById(id);
+          +        if (!(found instanceof LinearLayout)) return;
+          +        LinearLayout row = (LinearLayout) found;
+          +        GridButton button = null;
+          +        for (int i = 0; i < row.getChildCount(); i++) {
+          +            if (row.getChildAt(i) instanceof GridButton) button = (GridButton) row.getChildAt(i);
+          +        }
+          +        if (bound == null) {
+          +            if (button != null) {
+          +                button.bound = null;
+          +                button.setVisibility(View.GONE);
+          +            }
+          +            return;
+          +        }
+          +        if (button == null) {
+          +            button = new GridButton(root.getContext());
+          +            StoryDownloadButton.insert(row, button);
+          +        }
+          +        button.bound = bound;
+          +        button.setVisibility(View.VISIBLE);
+          +    }
+          +
+          +    static void tapped(@Nullable Bound bound) {
+          +        try {
+          +            if (bound == null || StoryGridScreen.isOpen()) return;
+          +            HookStatus.counted(ROUTE, TAPPED);
+          +            show(StoryListHold.viewer(), bound, stories(bound));
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, HOOK, failure);
+          +        }
+          +    }
+          +
+          +    /** Four small tiles, white with a soft shadow like the header's other buttons. */
+          +    static final class GridButton extends ImageView {
+          +        @Nullable Bound bound;
+          +
+          +        GridButton(Context context) {
+          +            super(context);
+          +            setImageDrawable(new Tiles(context.getResources().getDisplayMetrics().density));
+          +            setScaleType(ScaleType.CENTER);
+          +            setClickable(true);
+          +            setFocusable(true);
+          +            setContentDescription("Ver todos os stories");
+          +            setOnClickListener(view -> tapped(bound));
+          +        }
+          +    }
+          +
+          +    static final class Tiles extends Drawable {
+          +        private final float unit;
+          +        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+          +
+          +        Tiles(float density) {
+          +            unit = density;
+          +            paint.setStyle(Paint.Style.STROKE);
+          +            paint.setStrokeWidth(1.8f * density);
+          +            paint.setColor(Color.WHITE);
+          +            paint.setShadowLayer(2 * density, 0, 0, 0x66000000);
+          +        }
+          +
+          +        @Override
+          +        public void draw(@NonNull Canvas canvas) {
+          +            float x = getBounds().exactCenterX();
+          +            float y = getBounds().exactCenterY();
+          +            for (int tile = 0; tile < 4; tile++) {
+          +                float left = x + (tile % 2 == 0 ? -8 : 1.5f) * unit;
+          +                float top = y + (tile < 2 ? -8 : 1.5f) * unit;
+          +                float side = 6.5f * unit;
+          +                canvas.drawRoundRect(left, top, left + side, top + side, 1.5f * unit, 1.5f * unit, paint);
+          +            }
+          +        }
+          +
+          +        @Override
+          +        public int getIntrinsicWidth() {
+          +            return Math.round(24 * unit);
+          +        }
+          +
+          +        @Override
+          +        public int getIntrinsicHeight() {
+          +            return Math.round(24 * unit);
+          +        }
+          +
+          +        @Override
+          +        public void setAlpha(int alpha) {
+          +            paint.setAlpha(alpha);
+          +        }
+          +
+          +        @Override
+          +        public void setColorFilter(@Nullable ColorFilter filter) {
+          +            paint.setColorFilter(filter);
+          +        }
+          +
+          +        @Override
+          +        public int getOpacity() {
+          +            return PixelFormat.TRANSLUCENT;
+          +        }
+          +    }
+          +
+          +    static void resetForTests() {
+          +        opener = StoryGridScreen::open;
+          +        reader = StoryDownloadButton.PATCHED;
+          +        onScreen = StoryGrid::onScreen;
+          +        RECENT.clear();
+          +        offered = new WeakReference<>(null);
+          +        pending = false;
+          +        looks = 0;
+          +        quietUntil = 0;
+          +    }
+          +}
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
+          new file mode 100644
+          index 000000000..82570bb4a
+          --- /dev/null
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
+          @@ -0,0 +1,541 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.stories;
+          +
+          +import android.app.Activity;
+          +import android.app.Dialog;
+          +import android.content.ActivityNotFoundException;
+          +import android.content.Context;
+          +import android.content.ContextWrapper;
+          +import android.content.Intent;
+          +import android.graphics.Bitmap;
+          +import android.graphics.Color;
+          +import android.graphics.Typeface;
+          +import android.graphics.drawable.ColorDrawable;
+          +import android.media.AudioManager;
+          +import android.media.MediaPlayer;
+          +import android.net.Uri;
+          +import android.os.Build;
+          +import android.text.TextUtils;
+          +import android.text.format.DateUtils;
+          +import android.util.LruCache;
+          +import android.view.Gravity;
+          +import android.view.MotionEvent;
+          +import android.view.View;
+          +import android.view.ViewGroup;
+          +import android.view.Window;
+          +import android.view.WindowInsets;
+          +import android.view.WindowManager;
+          +import android.widget.BaseAdapter;
+          +import android.widget.FrameLayout;
+          +import android.widget.GridView;
+          +import android.widget.ImageView;
+          +import android.widget.LinearLayout;
+          +import android.widget.TextView;
+          +import android.widget.VideoView;
+          +
+          +import androidx.annotation.Nullable;
+          +
+          +import java.lang.ref.WeakReference;
+          +import java.util.ArrayList;
+          +import java.util.List;
+          +import java.util.concurrent.ExecutorService;
+          +import java.util.concurrent.Executors;
+          +
+          +import app.hushgram.extension.instagram.download.PictureFetch;
+          +import app.hushgram.extension.instagram.download.StoryGridMedia;
+          +import app.hushgram.extension.shared.Utils;
+          +import app.hushgram.extension.shared.diagnostics.HookStatus;
+          +import app.hushgram.extension.shared.ui.Dim;
+          +
+          +/**
+          + * The grid {@link StoryGrid} opens: every story of one person, three across, in the order they were
+          + * posted, each with how long ago and, on a video, how long it lasts. A tap shows that one big
+          + * ({@link One}), where the sides go to the one before and after. Back from there is the grid again,
+          + * and Back from the grid closes the story viewer under it. Looking here tells Instagram nothing: only
+          + * a story its own viewer shows is marked seen.
+          + */
+          +final class StoryGridScreen {
+          +    static final int COLUMNS = 3;
+          +    static final int MOST_PX = 1080;
+          +    /** When the pause is asked for again, for a video that was still loading at the first. */
+          +    private static final long[] HOLD_AGAIN_MS = {400, 1200, 2500};
+          +    private static final long CLOSED_MS = 900;
+          +
+          +    @Nullable private static StoryGridScreen open;
+          +
+          +    /** Pictures already read, by address, up to an eighth of what the app may use. */
+          +    private static final LruCache<String, Bitmap> PICTURES =
+          +            new LruCache<String, Bitmap>((int) Math.min(48L << 20, Runtime.getRuntime().maxMemory() / 8)) {
+          +                @Override
+          +                protected int sizeOf(String key, Bitmap picture) {
+          +                    return picture.getAllocationByteCount();
+          +                }
+          +            };
+          +
+          +    private static final ExecutorService LOADS = Executors.newFixedThreadPool(4, work -> {
+          +        Thread thread = new Thread(work, "HushGram story grid");
+          +        thread.setDaemon(true);
+          +        return thread;
+          +    });
+          +
+          +    final Dialog dialog;
+          +    final GridView grid;
+          +    final List<Object> stories;
+          +    private final Activity activity;
+          +    private final WeakReference<Object> viewer;
+          +    private final WeakReference<View> under;
+          +    private boolean closed;
+          +    /** What closing does to the story under the grid: goes on with it, or leaves it be. */
+          +    private boolean playOn;
+          +
+          +    private StoryGridScreen(Activity activity, @Nullable Object viewer, List<Object> stories, View root) {
+          +        this.activity = activity;
+          +        this.viewer = new WeakReference<>(viewer);
+          +        this.under = new WeakReference<>(root);
+          +        this.stories = new ArrayList<>(stories);
+          +        dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+          +
+          +        LinearLayout page = new LinearLayout(activity);
+          +        page.setOrientation(LinearLayout.VERTICAL);
+          +        page.setBackgroundColor(Color.BLACK);
+          +        keepOffTheBars(page);
+          +
+          +        LinearLayout bar = new LinearLayout(activity);
+          +        bar.setGravity(Gravity.CENTER_VERTICAL);
+          +        bar.setPaddingRelative(Dim.dp(4), Dim.dp(4), Dim.dp(8), Dim.dp(4));
+          +        TextView back = text("\u2190", 24, false);
+          +        back.setGravity(Gravity.CENTER);
+          +        back.setContentDescription("Voltar");
+          +        back.setOnClickListener(tap -> leave());
+          +        bar.addView(back, new LinearLayout.LayoutParams(Dim.dp(48), Dim.dp(48)));
+          +        TextView who = text(StoryGridMedia.owner(this.stories.get(0)), 18, true);
+          +        who.setSingleLine(true);
+          +        who.setEllipsize(TextUtils.TruncateAt.END);
+          +        bar.addView(who, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+          +        TextView count = text(this.stories.size() + (this.stories.size() == 1 ? " story" : " stories"), 14, false);
+          +        count.setTextColor(0xFFA8A8A8);
+          +        count.setPaddingRelative(Dim.dp(8), 0, Dim.dp(4), 0);
+          +        bar.addView(count);
+          +        TextView normal = action("Ver normal", tap -> playOn());
+          +        bar.addView(normal);
+          +        page.addView(bar);
+          +
+          +        grid = new GridView(activity);
+          +        grid.setNumColumns(COLUMNS);
+          +        grid.setHorizontalSpacing(Dim.dp(2));
+          +        grid.setVerticalSpacing(Dim.dp(2));
+          +        grid.setSelector(new ColorDrawable(0x33FFFFFF));
+          +        grid.setDrawSelectorOnTop(true);
+          +        grid.setAdapter(new Tiles());
+          +        grid.setOnItemClickListener((list, cell, at, id) -> {
+          +            try {
+          +                new One(at).dialog.show();
+          +            } catch (Throwable failure) {
+          +                HookStatus.threw(StoryGrid.ROUTE, StoryGrid.HOOK, failure);
+          +            }
+          +        });
+          +        page.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+          +
+          +        dialog.setContentView(page);
+          +        fill(dialog.getWindow());
+          +        dialog.setOnCancelListener(back2 -> closeViewer());
+          +        dialog.setOnDismissListener(gone -> {
+          +            closed = true;
+          +            if (open == this) open = null;
+          +            if (playOn) play();
+          +        });
+          +    }
+          +
+          +    static void open(Activity activity, @Nullable Object viewer, List<Object> stories, View root) {
+          +        if (isOpen()) return;
+          +        StoryGridScreen screen = new StoryGridScreen(activity, viewer, stories, root);
+          +        screen.dialog.show();
+          +        open = screen;
+          +        screen.hold();
+          +        for (long wait : HOLD_AGAIN_MS) Utils.runOnMainThreadDelayed(screen::hold, wait);
+          +    }
+          +
+          +    static boolean isOpen() {
+          +        return open != null && open.dialog.isShowing();
+          +    }
+          +
+          +    @Nullable
+          +    static StoryGridScreen shownForTests() {
+          +        return open;
+          +    }
+          +
+          +    /** Instagram plays the story as its viewer comes back to the front, so the grid's is paused again. */
+          +    static void viewerShown(Object viewer) {
+          +        StoryGridScreen screen = open;
+          +        if (screen == null || screen.viewer.get() != viewer) return;
+          +        for (long wait : HOLD_AGAIN_MS) Utils.runOnMainThreadDelayed(screen::hold, wait);
+          +    }
+          +
+          +    private void hold() {
+          +        try {
+          +            Object held = viewer.get();
+          +            if (!closed && held != null) StoryListHold.playback.hold(held);
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(StoryGrid.ROUTE, "story grid pause", failure);
+          +        }
+          +    }
+          +
+          +    private void play() {
+          +        try {
+          +            Object held = viewer.get();
+          +            if (held != null) StoryListHold.playback.play(held);
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(StoryGrid.ROUTE, "story grid play", failure);
+          +        }
+          +    }
+          +
+          +    /** Ver normal: the story under the grid goes on as Instagram has it. */
+          +    private void playOn() {
+          +        playOn = true;
+          +        dialog.dismiss();
+          +    }
+          +
+          +    private void leave() {
+          +        dialog.cancel();
+          +    }
+          +
+          +    /** Closes the story viewer too, or lets its story go on should it stay up. */
+          +    @SuppressWarnings("deprecation") // onBackPressed hands Back to Instagram's own handling.
+          +    private void closeViewer() {
+          +        Utils.runOnMainThreadDelayed(() -> {
+          +            try {
+          +                if (activity.isFinishing() || activity.isDestroyed()) return;
+          +                activity.onBackPressed();
+          +                Utils.runOnMainThreadDelayed(() -> {
+          +                    View root = under.get();
+          +                    if (root != null && root.isAttachedToWindow() && StoryGrid.onScreen(root) && !isOpen()) play();
+          +                }, CLOSED_MS);
+          +            } catch (Throwable failure) {
+          +                HookStatus.threw(StoryGrid.ROUTE, "story grid back", failure);
+          +            }
+          +        }, 30);
+          +    }
+          +
+          +    // ---- the grid ----------------------------------------------------------------------------------
+          +
+          +    /** A tile as tall as a story is to its width. */
+          +    private static final class Tile extends FrameLayout {
+          +        final ImageView picture;
+          +        final TextView age;
+          +        final TextView length;
+          +
+          +        Tile(Context context) {
+          +            super(context);
+          +            setBackgroundColor(0xFF1C1C1C);
+          +            picture = new ImageView(context);
+          +            picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+          +            addView(picture, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+          +            age = label(context);
+          +            addView(age, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
+          +            length = label(context);
+          +            addView(length, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END));
+          +        }
+          +
+          +        private static TextView label(Context context) {
+          +            TextView label = new TextView(context);
+          +            label.setTextColor(Color.WHITE);
+          +            label.setTextSize(12);
+          +            label.setTypeface(Typeface.DEFAULT_BOLD);
+          +            label.setShadowLayer(Dim.dp(3), 0, 0, 0xCC000000);
+          +            label.setPadding(Dim.dp(6), Dim.dp(4), Dim.dp(6), Dim.dp(4));
+          +            return label;
+          +        }
+          +
+          +        @Override
+          +        protected void onMeasure(int width, int height) {
+          +            super.onMeasure(width, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(width) * 16 / 9, MeasureSpec.EXACTLY));
+          +        }
+          +    }
+          +
+          +    private final class Tiles extends BaseAdapter {
+          +        @Override
+          +        public int getCount() {
+          +            return stories.size();
+          +        }
+          +
+          +        @Override
+          +        public Object getItem(int at) {
+          +            return stories.get(at);
+          +        }
+          +
+          +        @Override
+          +        public long getItemId(int at) {
+          +            return at;
+          +        }
+          +
+          +        @Override
+          +        public View getView(int at, @Nullable View old, ViewGroup parent) {
+          +            Tile tile = old instanceof Tile ? (Tile) old : new Tile(activity);
+          +            Object media = stories.get(at);
+          +            String ago = age(media);
+          +            tile.age.setText(ago);
+          +            boolean video = StoryGridMedia.isVideo(media);
+          +            tile.length.setText(video ? "\u25B6 " + clock(StoryGridMedia.seconds(media)) : "");
+          +            tile.setContentDescription((video ? "V\u00EDdeo " : "Foto ") + (at + 1) + ", " + ago);
+          +            int width = activity.getResources().getDisplayMetrics().widthPixels / COLUMNS;
+          +            load(tile.picture, StoryGridMedia.picture(media, width), width);
+          +            return tile;
+          +        }
+          +    }
+          +
+          +    /** Shows the picture at [url] in [view] once it's read, unless the view has moved on to another. */
+          +    private void load(ImageView view, @Nullable String url, int size) {
+          +        view.setTag(url);
+          +        if (url == null) {
+          +            view.setImageDrawable(null);
+          +            return;
+          +        }
+          +        Bitmap ready = PICTURES.get(url);
+          +        view.setImageBitmap(ready);
+          +        if (ready != null) return;
+          +        LOADS.execute(() -> {
+          +            if (closed || !url.equals(view.getTag())) return;
+          +            Bitmap read = PictureFetch.fetch(activity, url, size);
+          +            if (read == null) return;
+          +            PICTURES.put(url, read);
+          +            Utils.runOnMainThread(() -> {
+          +                if (url.equals(view.getTag())) view.setImageBitmap(read);
+          +            });
+          +        });
+          +    }
+          +
+          +    static String age(Object media) {
+          +        long at = StoryGridMedia.postedAt(media);
+          +        return at <= 0 ? "" : DateUtils.getRelativeTimeSpanString(at * 1000, System.currentTimeMillis(),
+          +                DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString();
+          +    }
+          +
+          +    static String clock(int seconds) {
+          +        return seconds <= 0 ? "" : seconds / 60 + ":" + (seconds % 60 < 10 ? "0" : "") + seconds % 60;
+          +    }
+          +
+          +    /** Where a touch lifted [dx], [dy] from where it went down at [x] of [width] goes. */
+          +    static int step(float x, float dx, float dy, int width) {
+          +        if (dy > Dim.dp(80) && dy > Math.abs(dx) * 1.5f) return CLOSE;
+          +        if (Math.abs(dx) >= Dim.dp(48)) return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 1 : -1) : 0;
+          +        if (Math.abs(dx) > Dim.dp(16) || Math.abs(dy) > Dim.dp(16)) return 0;
+          +        return x < width * 0.3f ? -1 : x > width * 0.7f ? 1 : PAUSE;
+          +    }
+          +
+          +    static final int CLOSE = 100;
+          +    static final int PAUSE = 101;
+          +
+          +    // ---- one story, big ----------------------------------------------------------------------------
+          +
+          +    private final class One {
+          +        final Dialog dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+          +        private final FrameLayout stage = new FrameLayout(activity);
+          +        private final ImageView picture = new ImageView(activity);
+          +        private final TextView place = text("", 14, true);
+          +        private final TextView note = text("", 15, false);
+          +        @Nullable private VideoView video;
+          +        private int at;
+          +        private float downX;
+          +        private float downY;
+          +
+          +        One(int at) {
+          +            this.at = at;
+          +            LinearLayout page = new LinearLayout(activity);
+          +            page.setOrientation(LinearLayout.VERTICAL);
+          +            page.setBackgroundColor(Color.BLACK);
+          +            keepOffTheBars(page);
+          +
+          +            place.setGravity(Gravity.CENTER);
+          +            place.setPadding(0, Dim.dp(8), 0, Dim.dp(8));
+          +            page.addView(place);
+          +
+          +            picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+          +            stage.addView(picture, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+          +                    ViewGroup.LayoutParams.MATCH_PARENT));
+          +            note.setGravity(Gravity.CENTER);
+          +            note.setBackgroundColor(0x99000000);
+          +            note.setPadding(Dim.dp(12), Dim.dp(8), Dim.dp(12), Dim.dp(8));
+          +            note.setVisibility(View.GONE);
+          +            stage.addView(note, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+          +                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+          +            stage.setOnTouchListener((view, event) -> touched(event));
+          +            page.addView(stage, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+          +
+          +            LinearLayout bar = new LinearLayout(activity);
+          +            bar.setGravity(Gravity.CENTER);
+          +            bar.addView(action("Voltar", tap -> dialog.dismiss()));
+          +            bar.addView(action("Baixar", tap -> StoryGridMedia.save(tap, media())));
+          +            bar.addView(action("Abrir no Instagram", tap -> openThere()));
+          +            page.addView(bar);
+          +
+          +            dialog.setContentView(page);
+          +            fill(dialog.getWindow());
+          +            dialog.setOnDismissListener(gone -> {
+          +                stop();
+          +                grid.smoothScrollToPosition(this.at);
+          +            });
+          +            bind();
+          +        }
+          +
+          +        private Object media() {
+          +            return stories.get(at);
+          +        }
+          +
+          +        private void bind() {
+          +            stop();
+          +            Object media = media();
+          +            String ago = age(media);
+          +            place.setText((at + 1) + " de " + stories.size() + (ago.isEmpty() ? "" : "  \u00B7  " + ago));
+          +            note.setVisibility(View.GONE);
+          +            int width = activity.getResources().getDisplayMetrics().widthPixels;
+          +            String small = StoryGridMedia.picture(media, width / COLUMNS);
+          +            load(picture, StoryGridMedia.picture(media, Math.min(MOST_PX, width)), Math.min(MOST_PX, width));
+          +            // The tile's picture stands in until the big one is read.
+          +            if (picture.getDrawable() == null || PICTURES.get(String.valueOf(picture.getTag())) == null) {
+          +                Bitmap tile = small == null ? null : PICTURES.get(small);
+          +                if (tile != null) picture.setImageBitmap(tile);
+          +            }
+          +            String address = StoryGridMedia.video(media);
+          +            if (address != null) {
+          +                play(address);
+          +            } else if (StoryGridMedia.isVideo(media)) {
+          +                say("Este v\u00EDdeo s\u00F3 abre no Instagram");
+          +            }
+          +        }
+          +
+          +        private void play(String address) {
+          +            VideoView player = new VideoView(activity);
+          +            video = player;
+          +            player.setKeepScreenOn(true);
+          +            player.setAudioFocusRequest(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+          +            player.setOnPreparedListener(ready -> prepared(player, ready));
+          +            player.setOnErrorListener((failed, what, extra) -> {
+          +                if (video == player) {
+          +                    stop();
+          +                    say("N\u00E3o deu para tocar este v\u00EDdeo");
+          +                }
+          +                return true;
+          +            });
+          +            // A finger on the video is the stage's.
+          +            player.setClickable(false);
+          +            stage.addView(player, 1, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+          +                    ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+          +            say("Carregando...");
+          +            player.setVideoURI(Uri.parse(address));
+          +        }
+          +
+          +        private void prepared(VideoView player, MediaPlayer ready) {
+          +            if (video != player) return;
+          +            ready.setLooping(true);
+          +            note.setVisibility(View.GONE);
+          +            player.start();
+          +        }
+          +
+          +        private void stop() {
+          +            VideoView player = video;
+          +            video = null;
+          +            if (player == null) return;
+          +            player.stopPlayback();
+          +            stage.removeView(player);
+          +        }
+          +
+          +        private void say(String words) {
+          +            note.setText(words);
+          +            note.setVisibility(View.VISIBLE);
+          +        }
+          +
+          +        private boolean touched(MotionEvent event) {
+          +            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+          +                downX = event.getX();
+          +                downY = event.getY();
+          +            } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+          +                int step = step(downX, event.getX() - downX, event.getY() - downY, stage.getWidth());
+          +                if (step == CLOSE) {
+          +                    dialog.dismiss();
+          +                } else if (step == PAUSE) {
+          +                    VideoView player = video;
+          +                    if (player != null && player.isPlaying()) player.pause();
+          +                    else if (player != null) player.start();
+          +                } else if (step != 0 && at + step >= 0 && at + step < stories.size()) {
+          +                    at += step;
+          +                    bind();
+          +                }
+          +            }
+          +            return true;
+          +        }
+          +
+          +        /** This story in Instagram's own viewer, to like it or answer it. */
+          +        private void openThere() {
+          +            try {
+          +                Uri link = StoryGridMedia.link(media());
+          +                if (link == null) throw new ActivityNotFoundException();
+          +                StoryGrid.quiet();
+          +                activity.startActivity(new Intent(Intent.ACTION_VIEW, link).setPackage(activity.getPackageName()));
+          +                dialog.dismiss();
+          +                StoryGridScreen.this.dialog.dismiss();
+          +            } catch (ActivityNotFoundException | SecurityException failure) {
+          +                Utils.showToastShort("N\u00E3o deu para abrir este story");
+          +            }
+          +        }
+          +    }
+          +
+          +    // ---- looks -------------------------------------------------------------------------------------
+          +
+          +    private TextView text(String words, int size, boolean bold) {
+          +        TextView text = new TextView(activity);
+          +        text.setText(words);
+          +        text.setTextColor(Color.WHITE);
+          +        text.setTextSize(size);
+          +        if (bold) text.setTypeface(Typeface.DEFAULT_BOLD);
+          +        return text;
+          +    }
+          +
+          +    private TextView action(String words, View.OnClickListener tap) {
+          +        TextView action = text(words, 14, true);
+          +        action.setGravity(Gravity.CENTER);
+          +        action.setMinHeight(Dim.dp(48));
+          +        action.setPadding(Dim.dp(12), 0, Dim.dp(12), 0);
+          +        action.setOnClickListener(tap);
+          +        return action;
+          +    }
+          +
+          +    @SuppressWarnings("deprecation") // The insets' older reads, below Android 11.
+          +    private static void keepOffTheBars(View page) {
+          +        page.setOnApplyWindowInsetsListener((view, insets) -> {
+          +            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          +                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+          +                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+          +            } else {
+          +                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+          +                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+          +            }
+          +            return insets;
+          +        });
+          +    }
+          +
+          +    @SuppressWarnings("deprecation") // The bars' colors, which Android 15 on ignores.
+          +    private static void fill(@Nullable Window window) {
+          +        if (window == null) return;
+          +        window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+          +        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+          +        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+          +        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+          +        window.setStatusBarColor(Color.BLACK);
+          +        window.setNavigationBarColor(Color.BLACK);
+          +        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.setDecorFitsSystemWindows(false);
+          +    }
+          +
+          +    @Nullable
+          +    static Activity activityOf(@Nullable Context context) {
+          +        Context at = context;
+          +        for (int depth = 0; depth < 10 && at != null; depth++) {
+          +            if (at instanceof Activity) return (Activity) at;
+          +            if (!(at instanceof ContextWrapper)) break;
+          +            at = ((ContextWrapper) at).getBaseContext();
+          +        }
+          +        return Utils.getActivity();
+          +    }
+          +}
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryListHold.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryListHold.java
+          index 0c31b6988..63ffe75bb 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryListHold.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryListHold.java
+          @@ -62,6 +62,7 @@ public final class StoryListHold {
+               public static void viewerShown(Object viewer) {
+                   try {
+                       shown = new WeakReference<>(viewer);
+          +            StoryGrid.viewerShown(viewer);
+                       if (OPEN.isEmpty()) return;
+                       held = new WeakReference<>(null);
+                       List<PopupMenu> lists = new ArrayList<>(OPEN);
+          @@ -72,6 +73,11 @@ public final class StoryListHold {
+                   }
+               }
+           
+          +    /** The story viewer that last came to the front, or null once it's gone. */
+          +    static Object viewer() {
+          +        return shown.get();
+          +    }
+          +
+               /** [list] has just opened over the story: the story waits until the last open list closes. Never throws. */
+               public static void over(PopupMenu list) {
+                   try {
+          @@ -92,7 +98,8 @@ public final class StoryListHold {
+                       if (!OPEN.remove(list) || !OPEN.isEmpty()) return;
+                       Object viewer = held.get();
+                       held = new WeakReference<>(null);
+          -            if (viewer != null) playback.play(viewer);
+          +            // Baixar on the grid opens a list too, and the story under the grid stays still after it.
+          +            if (viewer != null && !StoryGridScreen.isOpen()) playback.play(viewer);
+                   } catch (Throwable failure) {
+                       HookStatus.threw(FamilyNames.STORY_DOWNLOAD, HOOK, failure);
+                   }
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
           index f393fef18..455377022 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
@@ -759,6 +1801,42 @@ jobs:
                /** Why [reel] goes, {@link #MUTED} or {@link #PAGE}, or null when it stays. */
                private static String why(Object session, Object reel, boolean muted, boolean pages, Reader reader) {
                    int state = reader.seen(session, reel);
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/download/StoryGridMediaTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/download/StoryGridMediaTest.java
+          new file mode 100644
+          index 000000000..7fff556e9
+          --- /dev/null
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/download/StoryGridMediaTest.java
+          @@ -0,0 +1,30 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.download;
+          +
+          +import static org.junit.Assert.assertEquals;
+          +import static org.junit.Assert.assertNull;
+          +
+          +import java.util.Arrays;
+          +import java.util.Collections;
+          +import java.util.List;
+          +
+          +import org.junit.Test;
+          +
+          +public class StoryGridMediaTest {
+          +    private static MediaSave.Rendition size(int width) {
+          +        return new MediaSave.Rendition("w" + width, width, width * 16 / 9, 0);
+          +    }
+          +
+          +    @Test
+          +    public void theSmallestPictureWideEnoughIsRead() {
+          +        List<MediaSave.Rendition> sizes = Arrays.asList(size(1080), size(320), size(480), size(750));
+          +        assertEquals("w480", StoryGridMedia.pick(sizes, 421));
+          +        assertEquals("w1080", StoryGridMedia.pick(sizes, 1080));
+          +        assertEquals("the widest when none is", "w1080", StoryGridMedia.pick(sizes, 2000));
+          +        assertEquals("w320", StoryGridMedia.pick(sizes, 100));
+          +        assertNull(StoryGridMedia.pick(Collections.emptyList(), 100));
+          +    }
+          +}
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/FollowingMixTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/FollowingMixTest.java
           index 4a7e2a978..972cf5625 100644
           --- a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/FollowingMixTest.java
@@ -1047,6 +2125,203 @@ jobs:
           +        assertEquals(row(), MutedStories.tray(CONTROLLER, row()));
           +    }
           +}
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java
+          new file mode 100644
+          index 000000000..91f705c99
+          --- /dev/null
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java
+          @@ -0,0 +1,191 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.stories;
+          +
+          +import static org.junit.Assert.assertEquals;
+          +import static org.junit.Assert.assertFalse;
+          +import static org.junit.Assert.assertNotNull;
+          +import static org.junit.Assert.assertTrue;
+          +import static org.robolectric.Shadows.shadowOf;
+          +
+          +import android.app.Activity;
+          +import android.os.Looper;
+          +import android.view.View;
+          +import android.widget.FrameLayout;
+          +
+          +import org.junit.After;
+          +import org.junit.Before;
+          +import org.junit.Rule;
+          +import org.junit.Test;
+          +import org.junit.runner.RunWith;
+          +import org.robolectric.Robolectric;
+          +import org.robolectric.RobolectricTestRunner;
+          +
+          +import java.time.Duration;
+          +import java.util.ArrayList;
+          +import java.util.Arrays;
+          +import java.util.List;
+          +
+          +import app.hushgram.extension.instagram.settings.Settings;
+          +import app.hushgram.extension.shared.SettingsContextRule;
+          +
+          +/** When a person's stories open as a grid, which stories it holds, and what closing it does. */
+          +@RunWith(RobolectricTestRunner.class)
+          +public class StoryGridTest {
+          +    @Rule public final SettingsContextRule settingsContext = new SettingsContextRule();
+          +
+          +    /** Counts what Back asks of it. */
+          +    public static class Host extends Activity {
+          +        int backs;
+          +
+          +        @Override
+          +        public void onBackPressed() {
+          +            backs++;
+          +        }
+          +    }
+          +
+          +    private final Object session = new Object();
+          +    private final List<List<Object>> opened = new ArrayList<>();
+          +    private final List<String> playback = new ArrayList<>();
+          +    private Host activity;
+          +    private View here;
+          +    private View beside;
+          +
+          +    @Before
+          +    public void standIn() {
+          +        activity = Robolectric.buildActivity(Host.class).setup().get();
+          +        here = new FrameLayout(activity);
+          +        beside = new FrameLayout(activity);
+          +        StoryListHold.forget();
+          +        StoryGrid.resetForTests();
+          +        StoryListHold.playback = new StoryListHold.Playback() {
+          +            @Override public void hold(Object viewer) {
+          +                playback.add("hold");
+          +            }
+          +
+          +            @Override public void play(Object viewer) {
+          +                playback.add("play");
+          +            }
+          +        };
+          +        StoryGrid.reader = new StoryDownloadButton.Reader() {
+          +            @Override public Object media(Object item) {
+          +                return "gone".equals(item) ? null : "media " + item;
+          +            }
+          +
+          +            @Override public View itemView(Object holder) {
+          +                return (View) holder;
+          +            }
+          +
+          +            @Override public List<?> items(Object reel, Object from) {
+          +                return (List<?>) reel;
+          +            }
+          +        };
+          +        StoryGrid.onScreen = root -> root == here;
+          +        StoryGrid.opener = (on, viewer, stories, root) -> opened.add(stories);
+          +    }
+          +
+          +    @After
+          +    public void restore() {
+          +        StoryGrid.resetForTests();
+          +        StoryListHold.forget();
+          +        Settings.STORY_GRID.resetToDefault();
+          +        Settings.STORY_GRID_BUTTON.resetToDefault();
+          +    }
+          +
+          +    private static void wait(int millis) {
+          +        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis));
+          +    }
+          +
+          +    private static List<Object> reel(Object... items) {
+          +        return new ArrayList<>(Arrays.asList(items));
+          +    }
+          +
+          +    @Test
+          +    public void aPersonsStoriesOpenOnceForEachViewer() {
+          +        Object viewer = new Object();
+          +        List<Object> ana = reel("a1", "gone", "a2", "a3");
+          +        List<Object> bia = reel("b1", "b2");
+          +        StoryGrid.bound("a1", here, ana, session);
+          +        StoryGrid.bound("b1", beside, bia, session);
+          +        StoryListHold.viewerShown(viewer);
+          +        wait(500);
+          +        assertEquals("the reel on screen, not the one bound beside it",
+          +                Arrays.asList(Arrays.asList("media a1", "media a2", "media a3")), opened);
+          +
+          +        StoryGrid.bound("a2", here, ana, session);
+          +        wait(500);
+          +        assertEquals("not again as the stories go by", 1, opened.size());
+          +
+          +        Object next = new Object();
+          +        StoryGrid.bound("b1", here, bia, session);
+          +        StoryListHold.viewerShown(next);
+          +        wait(500);
+          +        assertEquals("the next person tapped gets theirs", 2, opened.size());
+          +        assertEquals(Arrays.asList("media b1", "media b2"), opened.get(1));
+          +    }
+          +
+          +    @Test
+          +    public void oneStoryOrTheSwitchOffOpensAsInstagramHasIt() {
+          +        Object viewer = new Object();
+          +        List<Object> one = reel("a1");
+          +        StoryGrid.bound("a1", here, one, session);
+          +        StoryListHold.viewerShown(viewer);
+          +        wait(500);
+          +        Settings.STORY_GRID.save(false);
+          +        Object other = new Object();
+          +        List<Object> two = reel("b1", "b2");
+          +        StoryGrid.bound("b1", here, two, session);
+          +        StoryListHold.viewerShown(other);
+          +        wait(500);
+          +        assertTrue(opened.isEmpty());
+          +    }
+          +
+          +    @Test
+          +    public void aLinkOutOfTheGridOpensWithoutIt() {
+          +        Object viewer = new Object();
+          +        List<Object> two = reel("a1", "a2");
+          +        StoryGrid.quiet();
+          +        StoryGrid.bound("a1", here, two, session);
+          +        StoryListHold.viewerShown(viewer);
+          +        wait(500);
+          +        assertTrue(opened.isEmpty());
+          +    }
+          +
+          +    /** The real screen: a tile for each story, the story under it paused, and Back closing the viewer. */
+          +    @Test
+          +    public void theScreenHoldsTheStoryAndBackLeavesIt() {
+          +        Object viewer = new Object();
+          +        StoryGrid.opener = StoryGridScreen::open;
+          +        List<Object> ana = reel("a1", "a2", "a3", "a4");
+          +        StoryGrid.bound("a1", here, ana, session);
+          +        StoryListHold.viewerShown(viewer);
+          +        wait(500);
+          +        assertTrue(StoryGridScreen.isOpen());
+          +        assertTrue(playback.contains("hold"));
+          +        StoryGridScreen screen = StoryGridScreen.shownForTests();
+          +        assertEquals(4, screen.grid.getAdapter().getCount());
+          +        assertNotNull(screen.grid.getAdapter().getView(2, null, screen.grid));
+          +
+          +        screen.grid.getOnItemClickListener().onItemClick(screen.grid, null, 1, 1);
+          +        wait(100);
+          +
+          +        screen.dialog.cancel();
+          +        wait(200);
+          +        assertFalse(StoryGridScreen.isOpen());
+          +        assertEquals(1, activity.backs);
+          +        assertFalse(playback.contains("play"));
+          +    }
+          +
+          +    @Test
+          +    public void aTouchOnABigStoryGoesWhereItSays() {
+          +        assertEquals(-1, StoryGridScreen.step(100, 0, 0, 1000));
+          +        assertEquals(1, StoryGridScreen.step(900, 0, 0, 1000));
+          +        assertEquals(StoryGridScreen.PAUSE, StoryGridScreen.step(500, 0, 0, 1000));
+          +        assertEquals("a swipe left is the next", 1, StoryGridScreen.step(500, -400, 10, 1000));
+          +        assertEquals(-1, StoryGridScreen.step(500, 400, 10, 1000));
+          +        assertEquals(StoryGridScreen.CLOSE, StoryGridScreen.step(500, 10, 600, 1000));
+          +        assertEquals("1:05", StoryGridScreen.clock(65));
+          +    }
+          +}
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/shared/ViewWatcherTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/shared/ViewWatcherTest.java
           index f72b4ea84..49384d49c 100644
           --- a/extensions/instagram/src/test/java/app/hushgram/extension/shared/ViewWatcherTest.java
@@ -1310,9 +2585,9 @@ jobs:
       - name: Guardar o arquivo .mpp
         uses: actions/upload-artifact@v4
         with:
-          name: hushgram-corrigido-v5
+          name: hushgram-corrigido-v6
           path: patches/build/release/*.mpp
           if-no-files-found: error
 
       - name: Testar a parte alterada
-        run: bash ./gradlew --no-daemon :extensions:instagram:testDebugUnitTest --tests '*HomeNextPageTest' --tests '*FollowingMixTest' --tests '*MutedStoriesTest' --tests '*TrayAccountsTest' --tests '*WatchedStoriesTest' --tests '*GhostHeaderButtonTest' --tests '*HistoryHeaderButtonTest' --tests '*ViewWatcherTest' --tests '*ViewHiderTest'
+        run: bash ./gradlew --no-daemon :extensions:instagram:testDebugUnitTest --tests '*HomeNextPageTest' --tests '*FollowingMixTest' --tests '*MutedStoriesTest' --tests '*TrayAccountsTest' --tests '*WatchedStoriesTest' --tests '*GhostHeaderButtonTest' --tests '*HistoryHeaderButtonTest' --tests '*ViewWatcherTest' --tests '*ViewHiderTest' --tests '*StoryGridTest' --tests '*StoryGridMediaTest' --tests '*StoryDownloadButtonTest' --tests '*StoryListHoldTest'
