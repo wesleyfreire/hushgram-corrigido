@@ -1298,7 +1298,9 @@ jobs:
           # So eles deixam de ser conferidos: todo .jar, que e o codigo, continua conferido.
           sed -i 's#<verify-metadata>true</verify-metadata>#<verify-metadata>false</verify-metadata>#' gradle/verification-metadata.xml
           grep -q '<verify-metadata>false</verify-metadata>' gradle/verification-metadata.xml
-          git diff --stat
+          # O empacotador so aceita arquivos novos ja registrados no git.
+          git add -A
+          git diff --cached --stat
 
       - name: Compilar
         run: |
