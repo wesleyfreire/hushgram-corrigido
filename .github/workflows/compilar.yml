@@ -38,59 +38,162 @@ jobs:
       - name: Aplicar a correcao
         run: |
           cat > "$RUNNER_TEMP/fix.patch" <<'FIM_DO_PATCH'
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/FollowingMix.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/FollowingMix.java
+          index 1fc4cec11..bcf50cf3a 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/FollowingMix.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/FollowingMix.java
+          @@ -86,9 +86,37 @@ public final class FollowingMix {
+               /** Set once a Following reply came back with no next page. Guarded by {@link #LOCK}. */
+               private static boolean ranOut;
+           
+          +    /** The report's count of Home's requests with no paging source sent as Following's instead. */
+          +    static final String KEPT = "Home page asked for as Following";
+          +
+          +    /** Set from {@link #cursor} deciding a request is to be Following's until {@link #source} marks it. Guarded by {@link #LOCK}. */
+          +    private static boolean keeping;
+          +
+          +    /** Set while a request sent as Following's waits for its reply. Guarded by {@link #LOCK}. */
+          +    private static boolean keptOut;
+          +
+          +    /** Whether Home's own cursor came from a page of Following. Guarded by {@link #LOCK}. */
+          +    private static boolean cursorFollowing;
+          +
+          +    /** Whether the fetcher that asked last has no paging source of its own. Guarded by {@link #LOCK}. */
+          +    private static boolean plainFetcher;
+          +
+               private FollowingMix() {
+               }
+           
+          +    /**
+          +     * Whether a request from a fetcher with no paging source ([feed]) goes out as Following's: Only
+          +     * accounts you follow is on and Home shows Following. On some starts Home's list has no source of
+          +     * its own while the top says Following, and each page asked for from it was For you's: old posts,
+          +     * out of order, most of them then taken out by the filters.
+          +     */
+          +    private static boolean keeps(@Nullable String feed) {
+          +        if ((feed != null && !feed.isEmpty()) || !Utils.settingsReady()) return false;
+          +        if (!Settings.ONLY_FOLLOWING.get() || Settings.START_ON_FAVORITES.get()) return false;
+          +        String shown = FollowingFeed.shownFeed();
+          +        return shown == null || FollowingFeed.FOLLOWING.equals(shown) || FollowingFeed.FOR_YOU.contains(shown);
+          +    }
+          +
+               /**
+                * Called where Home's fetcher has the cursor it's about to ask after: null on a head load, Home's
+                * own on a load more. [head] is non-zero on a head load, which starts Following over, and [feed]
+          @@ -103,6 +131,12 @@ public final class FollowingMix {
+                       synchronized (LOCK) {
+                           // A Following cursor answered before a request that was never built is spent.
+                           asking = false;
+          +                plainFetcher = feed == null || feed.isEmpty();
+          +                keeping = keeps(feed);
+          +                if (keeping) {
+          +                    // A cursor from For you's pages means nothing to Following, which then starts at its top.
+          +                    return head == 0 && cursorFollowing ? cursor : null;
+          +                }
+                           if (!on()) return cursor;
+                           if (head != 0) {
+                               startOver();
+          @@ -146,7 +180,7 @@ public final class FollowingMix {
+                */
+               public static int sourceSet(int set) {
+                   synchronized (LOCK) {
+          -            return asking ? 1 : set;
+          +            return asking || keeping ? 1 : set;
+                   }
+               }
+           
+          @@ -157,6 +191,18 @@ public final class FollowingMix {
+               @Nullable
+               public static String source(@Nullable String source) {
+                   try {
+          +            boolean kept;
+          +            synchronized (LOCK) {
+          +                kept = keeping;
+          +                if (kept) {
+          +                    keeping = false;
+          +                    keptOut = true;
+          +                }
+          +            }
+          +            if (kept) {
+          +                HookStatus.counted(FamilyNames.FOLLOWING_FEED, KEPT);
+          +                return FOLLOWING;
+          +            }
+                       synchronized (LOCK) {
+                           if (!asking) return source;
+                           asking = false;
+          @@ -183,6 +229,8 @@ public final class FollowingMix {
+               public static String nextCursor(@Nullable String next) {
+                   try {
+                       synchronized (LOCK) {
+          +                if (plainFetcher) cursorFollowing = keptOut || FOLLOWING.equals(HiddenAccounts.homeSource());
+          +                keptOut = false;
+                           if (!out) return next;
+                           cursorSeen = true;
+                           followingCursor = next;
+          @@ -259,6 +307,10 @@ public final class FollowingMix {
+               static void resetForTests() {
+                   synchronized (LOCK) {
+                       asking = false;
+          +            keeping = false;
+          +            keptOut = false;
+          +            cursorFollowing = false;
+          +            plainFetcher = false;
+                       startOver();
+                   }
+               }
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
-          index 90453dc..64f77c6 100644
+          index 90453dc90..64f77c60c 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/HomeNextPage.java
           @@ -80,16 +80,16 @@ public final class HomeNextPage {
                static final int SHORT_PAGE = 5;
-
+           
                /** The most next pages asked for in a row while pages keep coming back short. */
           -    static final int CHAIN_CAP = 3;
           +    static final int CHAIN_CAP = 10;
-
+           
                /** The most next pages asked for in a row while Home's list sits at its end, where no scroll would ask (#28). */
           -    static final int END_CAP = 10;
           +    static final int END_CAP = 20;
-
+           
                /** How long after a short page was parsed a build of Home may still ask for the next one, in nanoseconds. */
                static final long WINDOW_NANOS = 10_000_000_000L;
-
+           
                /** How long after a short page {@link #settle} checks whether a build decided it, in milliseconds. */
           -    static final long SETTLE_MS = 1_500L;
           +    static final long SETTLE_MS = 200L;
-
+           
                /** How long after a request {@link #watch} checks whether a page answered it, in milliseconds. */
                static final long ANSWER_MS = 4_000L;
           @@ -103,6 +103,9 @@ public final class HomeNextPage {
                /** Following's paging source, the feed Home's switcher calls FOLLOWING (#1073). */
                static final String FOLLOWING = "homecoming_following";
-
+           
           +    /** The name 459.0.0.47.68 (386513489) gives Following's feed: its feed type's server value. */
           +    static final String FOLLOWING_SERVER = HiddenAccounts.FOLLOWING_SOURCE;
           +
                /** The paging source of the suggested posts For you pages in once the posts from accounts you follow run out. */
                static final String SUGGESTED = "feed_recs";
-
+           
           @@ -113,7 +116,7 @@ public final class HomeNextPage {
                static final String CAPPED = "chain stopped at its cap";
-
+           
                /** How long an emptied Home keeps Instagram's loading row while its next page is on its way, in nanoseconds. */
           -    static final long HOLD_NANOS = 6_000_000_000L;
           +    static final long HOLD_NANOS = 45_000_000_000L;
-
+           
                /** The report's count of empty Homes that kept the loading row for their next page. */
                static final String HELD = "empty Home kept the loading row for its next page";
           @@ -162,6 +165,9 @@ public final class HomeNextPage {
                /** Set once the report has counted {@link #CAPPED} for the current chain. Tests clear it. */
                static volatile boolean capCounted;
-
+           
           +    /** Items kept by the short pages since the chain last started over or made progress. */
           +    static volatile int keptInChain;
           +
                /** Set while a request is posted to the main thread and hasn't run yet. Tests clear it. */
                static volatile boolean posted;
-
+           
           @@ -256,6 +262,7 @@ public final class HomeNextPage {
                        if (read > lost) holdSince = 0;
                        long number = ++pages;
@@ -129,7 +232,7 @@ jobs:
           @@ -594,12 +611,17 @@ public final class HomeNextPage {
                    return source == null || source.isEmpty() || FOR_YOU.equals(source);
                }
-
+           
           +    /** Whether [source], a feed's paging source, is Following's, under either name Instagram gives it. */
           +    static boolean following(@Nullable String source) {
           +        return FOLLOWING.equals(source) || FOLLOWING_SERVER.equals(source);
@@ -143,7 +246,7 @@ jobs:
           -        return forYou(source) || FOLLOWING.equals(source) || SUGGESTED.equals(source);
           +        return forYou(source) || following(source) || SUGGESTED.equals(source);
                }
-
+           
                /**
           @@ -610,7 +632,7 @@ public final class HomeNextPage {
                 * Callers check {@link Utils#settingsReady} first.
@@ -153,9 +256,566 @@ jobs:
           +        if (forYou(source) || following(source)) return true;
                    return SUGGESTED.equals(source) && !Settings.HIDE_SUGGESTED_POSTS.get();
                }
-
+           
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/ViewHider.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/ViewHider.java
+          index 13fa2d7fa..bf37d010d 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/ViewHider.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/ViewHider.java
+          @@ -66,6 +66,8 @@ final class ViewHider {
+               private final ResourceIdCache ids = new ResourceIdCache();
+               private final WeakHashMap<Activity, Session> sessions = new WeakHashMap<>();
+               private volatile boolean registered;
+          +    /** How many views the last search looked at, for the tests. */
+          +    private int lookedAt;
+           
+               ViewHider(String family, String hook, String counted, BooleanSupplier on, @Nullable String scope, String... names) {
+                   this.family = family;
+          @@ -180,6 +182,10 @@ final class ViewHider {
+                   }
+               }
+           
+          +    int lookedAtForTests() {
+          +        return lookedAt;
+          +    }
+          +
+               int sessionsForTests() {
+                   synchronized (sessions) {
+                       return sessions.size();
+          @@ -324,7 +330,9 @@ final class ViewHider {
+                           HookStatus.recoveredViewId(family, scope);
+                       }
+                       if (search.wantedCount == 0 && search.everywhereCount == 0) return false;
+          -            return walk(owner.getWindow().getDecorView(), scope == null, null, search);
+          +            boolean found = walk(owner.getWindow().getDecorView(), scope == null, null, search);
+          +            lookedAt = MAX_VIEWS - Math.max(search.budget, 0);
+          +            return found;
+                   }
+           
+                   /** [top] is the scope's child [view] sits in, kept only with {@link #holders} on. */
+          @@ -348,7 +356,10 @@ final class ViewHider {
+                               }
+                           }
+                       }
+          -            if (view instanceof ViewGroup) {
+          +            // Nothing under a view that's gone can show, and showing it again lays the window out,
+          +            // which is a search of its own before that frame. So the tabs and pages Instagram keeps
+          +            // gone behind the one on screen aren't looked through on every scroll frame (#341, #911).
+          +            if (view instanceof ViewGroup && view.getVisibility() != View.GONE) {
+                           ViewGroup group = (ViewGroup) view;
+                           for (int i = 0; i < group.getChildCount(); i++) {
+                               View child = group.getChildAt(i);
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
+          index e36276278..24e71089c 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
+          @@ -110,6 +110,7 @@ public final class GhostHeaderButton {
+                   HomeMenuButton.place(header);
+                   // After the menu button, so it can go in right before it.
+                   HistoryHeaderButton.place(header);
+          +        MutedStoriesButton.place(header);
+                   HeartCount.show(header);
+                   HomeLogo.center(header);
+               }
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/MutedStoriesButton.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/MutedStoriesButton.java
+          new file mode 100644
+          index 000000000..6fd38f5e1
+          --- /dev/null
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/MutedStoriesButton.java
+          @@ -0,0 +1,182 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.settings;
+          +
+          +import android.content.Context;
+          +import android.graphics.Canvas;
+          +import android.graphics.ColorFilter;
+          +import android.graphics.Paint;
+          +import android.graphics.PixelFormat;
+          +import android.graphics.Rect;
+          +import android.graphics.drawable.Drawable;
+          +import android.util.TypedValue;
+          +import android.view.Gravity;
+          +import android.view.View;
+          +import android.widget.ImageView;
+          +import android.widget.LinearLayout;
+          +
+          +import androidx.annotation.NonNull;
+          +import androidx.annotation.Nullable;
+          +
+          +import app.hushgram.extension.instagram.download.FeedDownloadButton;
+          +import app.hushgram.extension.instagram.reels.HomeHeader;
+          +import app.hushgram.extension.instagram.stories.MutedStories;
+          +import app.hushgram.extension.shared.Logger;
+          +import app.hushgram.extension.shared.Utils;
+          +import app.hushgram.extension.shared.diagnostics.HookStatus;
+          +
+          +/**
+          + * A button on Home's header that leaves only the stories of accounts you've muted in the row under
+          + * it, and puts the row back with a second tap ({@link MutedStories}). {@link GhostHeaderButton#drew}
+          + * posts {@link #place} behind each header draw, like the buttons beside it. It goes first in the
+          + * header's end row. The icon is a crossed out ring, solid while the row shows only muted accounts.
+          + * Nothing here throws.
+          + */
+          +public final class MutedStoriesButton {
+          +    static final String ROUTE = FamilyNames.STORIES_TRAY;
+          +    static final String PLACED = "Home header muted stories button placed";
+          +    static final String NO_ROW = "Home header muted stories button not placed, no row to put it in";
+          +
+          +    private MutedStoriesButton() { }
+          +
+          +    /** The button, its own type so the next draw finds it in the row. */
+          +    static final class Button extends ImageView {
+          +        Button(Context context) {
+          +            super(context);
+          +        }
+          +    }
+          +
+          +    /** Puts the button in, leaves the one there, or takes it out, as the switch and Pause say. */
+          +    public static void place(View header) {
+          +        try {
+          +            if (header == null) return;
+          +            boolean wanted = MutedStories.offered();
+          +            LinearLayout end = HomeHeader.endRowOf(header);
+          +            LinearLayout row = end != null ? end : HomeHeader.inboxRowOf(header);
+          +            if (row == null) {
+          +                if (wanted) HookStatus.counted(ROUTE, NO_ROW);
+          +                return;
+          +            }
+          +            ImageView existing = in(row);
+          +            if (!wanted) {
+          +                if (existing != null) row.removeView(existing);
+          +                return;
+          +            }
+          +            if (existing != null) {
+          +                existing.invalidate();
+          +                return;
+          +            }
+          +            row.addView(create(header.getContext(), row.getChildCount() > 0 ? row.getChildAt(0) : null), 0, params());
+          +            HookStatus.counted(ROUTE, PLACED);
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, "muted stories button", failure);
+          +            Logger.printException(() -> "Muted stories: could not put the button on Home's header", failure);
+          +        }
+          +    }
+          +
+          +    @Nullable
+          +    static ImageView in(LinearLayout row) {
+          +        for (int i = 0; i < row.getChildCount(); i++) {
+          +            View child = row.getChildAt(i);
+          +            if (child instanceof Button) return (ImageView) child;
+          +        }
+          +        return null;
+          +    }
+          +
+          +    static void press(View view) {
+          +        try {
+          +            if (!MutedStories.offered()) return;
+          +            int shown = MutedStories.toggle();
+          +            view.invalidate();
+          +            Utils.showToastShort(shown < 0 ? "Stories de volta ao normal"
+          +                    : shown == 0 ? "Nenhum story silenciado carregado"
+          +                    : shown == 1 ? "1 conta silenciada" : shown + " contas silenciadas");
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, "muted stories button tap", failure);
+          +            Logger.printException(() -> "Muted stories: the button's tap failed", failure);
+          +        }
+          +    }
+          +
+          +    private static LinearLayout.LayoutParams params() {
+          +        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+          +                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+          +        params.gravity = Gravity.CENTER_VERTICAL;
+          +        return params;
+          +    }
+          +
+          +    private static Button create(Context context, @Nullable View neighbor) {
+          +        Button button = new Button(context);
+          +        button.setImageDrawable(new Ring(context.getResources().getDisplayMetrics().density,
+          +                FeedDownloadButton.iconColor(context)));
+          +        button.setScaleType(ImageView.ScaleType.CENTER);
+          +        HomeHeader.padLike(button, neighbor);
+          +        button.setClickable(true);
+          +        button.setFocusable(true);
+          +        button.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+          +        TypedValue ripple = new TypedValue();
+          +        if (context.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
+          +                && ripple.resourceId != 0) {
+          +            button.setBackgroundResource(ripple.resourceId);
+          +        }
+          +        button.setContentDescription("Stories silenciados");
+          +        button.setOnClickListener(MutedStoriesButton::press);
+          +        return button;
+          +    }
+          +
+          +    /** A story ring with a bar across it, its middle filled while the row shows only muted accounts. */
+          +    static final class Ring extends Drawable {
+          +        private final float unit;
+          +        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+          +
+          +        Ring(float density, int color) {
+          +            unit = density;
+          +            paint.setColor(color);
+          +            paint.setStrokeWidth(1.8f * density);
+          +            paint.setStrokeCap(Paint.Cap.ROUND);
+          +        }
+          +
+          +        @Override
+          +        public void draw(@NonNull Canvas canvas) {
+          +            Rect bounds = getBounds();
+          +            float x = bounds.exactCenterX();
+          +            float y = bounds.exactCenterY();
+          +            paint.setStyle(Paint.Style.STROKE);
+          +            canvas.drawCircle(x, y, 9.5f * unit, paint);
+          +            if (MutedStories.on()) {
+          +                paint.setStyle(Paint.Style.FILL);
+          +                canvas.drawCircle(x, y, 6.5f * unit, paint);
+          +            } else {
+          +                canvas.drawLine(x - 6.7f * unit, y - 6.7f * unit, x + 6.7f * unit, y + 6.7f * unit, paint);
+          +            }
+          +        }
+          +
+          +        @Override
+          +        public int getIntrinsicWidth() {
+          +            return Math.round(24 * unit);
+          +        }
+          +
+          +        @Override
+          +        public int getIntrinsicHeight() {
+          +            return Math.round(24 * unit);
+          +        }
+          +
+          +        @Override
+          +        public void setAlpha(int alpha) {
+          +            paint.setAlpha(alpha);
+          +            invalidateSelf();
+          +        }
+          +
+          +        @Override
+          +        public void setColorFilter(@Nullable ColorFilter filter) {
+          +            paint.setColorFilter(filter);
+          +            invalidateSelf();
+          +        }
+          +
+          +        @Override
+          +        public int getOpacity() {
+          +            return PixelFormat.TRANSLUCENT;
+          +        }
+          +    }
+          +}
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
+          index c1bab35d8..835a7ff3c 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
+          @@ -160,7 +160,7 @@ public enum PatchFamily {
+               SAVE_TRAY(FamilyNames.SAVE_TRAY, "saveTray", null, Settings.SKIP_COLLECTIONS_TRAY),
+               STORIES_TRAY(FamilyNames.STORIES_TRAY, "storiesTray", null, Settings.HIDE_SUGGESTED_STORIES,
+                       Settings.HIDE_STORY_REWINDS, Settings.HIDE_STORY_RECAPS, Settings.HIDE_TRAY_LIVE, Settings.HIDE_WATCHED_STORIES,
+          -            Settings.HIDE_MUTED_STORIES, Settings.HIDE_PAGE_STORIES, Settings.STOP_LOADING_STORIES,
+          +            Settings.HIDE_MUTED_STORIES, Settings.MUTED_STORIES_BUTTON, Settings.HIDE_PAGE_STORIES, Settings.STOP_LOADING_STORIES,
+                       Settings.HIDE_STORIES_TRAY, Settings.KEEP_TRAY_IN_FEED, Settings.HIDE_MUSIC_CARD, Settings.HIDE_STORY_SUGGESTIONS,
+                       Settings.HIDE_ADD_YOURS_CARDS, Settings.FILTER_TRAY_BY_BADGE),
+               STORY_RING(FamilyNames.STORY_RING, "storyRingSize", null, Settings.STORY_RING, Settings.HIDE_OTHER_STORY_RINGS,
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
+          index 1de78b849..7785fcd55 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
+          @@ -2006,6 +2006,13 @@ public class Settings extends BaseSettings {
+               public static final BooleanSetting HIDE_MUTED_STORIES =
+                       new BooleanSetting("hushgram_hide_muted_stories", FALSE);
+           
+          +    /**
+          +     * A button on Home's header that shows only the accounts whose stories you've muted
+          +     * ({@link app.hushgram.extension.instagram.stories.MutedStories}). On to start in this build.
+          +     */
+          +    public static final BooleanSetting MUTED_STORIES_BUTTON =
+          +            new BooleanSetting("hushgram_muted_stories_button", TRUE);
+          +
+               /**
+                * Business and creator accounts, left out of the stories tray at the top of Home and the story
+                * viewer it opens ({@link app.hushgram.extension.instagram.stories.TrayAccounts}, #940). Off to start.
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
+          index 7fe440d12..1692a387e 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
+          @@ -81,6 +81,9 @@ final class StoriesCategory {
+                           stories.add(toggle(context, Settings.HIDE_MUTED_STORIES, L10n.t("Hide stories you've muted"),
+                                   L10n.t("Takes accounts whose stories you've muted out of the row of stories at the top of Home "
+                                           + "and the stories it opens. Pull down on Home to refresh after changing it.")));
+          +                stories.add(toggle(context, Settings.MUTED_STORIES_BUTTON, "Bot\u00e3o de stories silenciados",
+          +                        "P\u00f5e um bot\u00e3o no topo do in\u00edcio. Um toque deixa na fileira s\u00f3 os stories de quem voc\u00ea "
+          +                                + "silenciou, e outro toque volta ao normal."));
+                       }
+                       if (PatchFamily.trayPagesInBuild()) {
+                           stories.add(toggle(context, Settings.HIDE_PAGE_STORIES, L10n.t("Hide stories from business and creator accounts"),
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java
+          new file mode 100644
+          index 000000000..ca26784c1
+          --- /dev/null
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java
+          @@ -0,0 +1,137 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.stories;
+          +
+          +import androidx.annotation.Nullable;
+          +
+          +import java.lang.ref.WeakReference;
+          +import java.util.ArrayList;
+          +import java.util.List;
+          +import java.util.function.BiConsumer;
+          +
+          +import app.hushgram.extension.instagram.settings.FamilyNames;
+          +import app.hushgram.extension.instagram.settings.Settings;
+          +import app.hushgram.extension.shared.Logger;
+          +import app.hushgram.extension.shared.Utils;
+          +import app.hushgram.extension.shared.diagnostics.HookStatus;
+          +import app.hushgram.extension.shared.settings.HushgramPause;
+          +
+          +/**
+          + * Shows only the accounts whose stories you've muted in the row at the top of Home, and in the story
+          + * viewer that row opens, until it's turned off again. The button on Home's header
+          + * ({@code MutedStoriesButton}) turns it on and off.
+          + *
+          + * <p>Instagram hands the row's reels to its adapter through one static method, which the patch has
+          + * call {@link #tray} first. The last whole list and its controller are kept there, so a tap draws the
+          + * row again at once ({@link #push}) with nothing asked of the server. Your own story, lives and
+          + * anything that can't be read stay. While no loaded reel is of a muted account the list goes through
+          + * as it came. Nothing is sent and nothing is marked seen by the switch itself.
+          + */
+          +public final class MutedStories {
+          +    static final String SHOWN = "muted stories shown on their own";
+          +    static final String BACK = "muted stories put back in the row";
+          +    static final String NONE = "no muted stories loaded to show";
+          +
+          +    /** Whether the row shows only muted accounts. Off at each start of Instagram. */
+          +    private static volatile boolean only;
+          +
+          +    private static volatile WeakReference<Object> controller = new WeakReference<>(null);
+          +
+          +    /** The reels Instagram last handed the row, before any switch took some out. */
+          +    @Nullable
+          +    private static volatile List<Object> whole;
+          +
+          +    /** Draws the row again, as {@link #push} does. Tests stand in. */
+          +    static volatile BiConsumer<Object, List<Object>> pusher = MutedStories::push;
+          +
+          +    private MutedStories() {
+          +    }
+          +
+          +    /** Put by the patch first thing where Home's tray [holder] hands its adapter [reels]. Never throws. */
+          +    public static List<Object> tray(Object holder, List<Object> reels) {
+          +        try {
+          +            if (holder != null && reels != null) {
+          +                controller = new WeakReference<>(holder);
+          +                whole = new ArrayList<>(reels);
+          +            }
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(FamilyNames.STORIES_TRAY, "muted stories row", failure);
+          +        }
+          +        return WatchedStories.hide(holder, reels);
+          +    }
+          +
+          +    /** Whether the button is offered: its switch on, HushGram running and the muted flag found in this build. */
+          +    public static boolean offered() {
+          +        return Utils.settingsReady() && !HushgramPause.isPaused() && Settings.MUTED_STORIES_BUTTON.get()
+          +                && TrayAccounts.mutedReader();
+          +    }
+          +
+          +    /** Whether the row shows only muted accounts now. */
+          +    public static boolean on() {
+          +        return only && offered();
+          +    }
+          +
+          +    /**
+          +     * Turns it on or off and draws the row again. Answers how many muted accounts it now shows, 0 when
+          +     * none is loaded (it stays off then), or -1 when it was turned off. Main thread. Never throws.
+          +     */
+          +    public static int toggle() {
+          +        try {
+          +            HookStatus.invoked(FamilyNames.STORIES_TRAY);
+          +            if (only) {
+          +                only = false;
+          +                redraw();
+          +                HookStatus.counted(FamilyNames.STORIES_TRAY, BACK);
+          +                return -1;
+          +            }
+          +            int found = count(controller.get(), whole);
+          +            if (found == 0) {
+          +                HookStatus.counted(FamilyNames.STORIES_TRAY, NONE);
+          +                return 0;
+          +            }
+          +            only = true;
+          +            redraw();
+          +            HookStatus.counted(FamilyNames.STORIES_TRAY, SHOWN);
+          +            Logger.printDebug(() -> "Muted stories: the row shows " + found + " muted accounts");
+          +            return found;
+          +        } catch (Throwable failure) {
+          +            only = false;
+          +            HookStatus.threw(FamilyNames.STORIES_TRAY, "muted stories", failure);
+          +            return 0;
+          +        }
+          +    }
+          +
+          +    private static void redraw() {
+          +        Object holder = controller.get();
+          +        List<Object> reels = whole;
+          +        if (holder != null && reels != null) pusher.accept(holder, new ArrayList<>(reels));
+          +    }
+          +
+          +    /** How many of [reels] are ordinary stories of a muted account. */
+          +    private static int count(@Nullable Object holder, @Nullable List<Object> reels) {
+          +        if (holder == null || reels == null) return 0;
+          +        Object session = TrayAccounts.reader().session(holder);
+          +        if (session == null) return 0;
+          +        int found = 0;
+          +        for (Object reel : reels) {
+          +            if (reel != null && TrayAccounts.mutedStory(session, reel, TrayAccounts.reader())) found++;
+          +        }
+          +        return found;
+          +    }
+          +
+          +    /**
+          +     * Hands [reels] to the row [holder] controls the way Instagram does, which comes back through
+          +     * {@link #tray}. The patch writes the body. Does nothing as built.
+          +     */
+          +    static void push(Object holder, List<Object> reels) {
+          +    }
+          +
+          +    static void resetForTests() {
+          +        pusher = MutedStories::push;
+          +        only = false;
+          +        whole = null;
+          +        controller = new WeakReference<>(null);
+          +    }
+          +}
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
+          index f393fef18..455377022 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
+          @@ -94,13 +94,14 @@ public final class TrayAccounts {
+                * is left out. Never throws.
+                */
+               static List<Object> hide(Object holder, List<Object> reels) {
+          -        return hideWith(holder, reels, TrayAccounts::mutedOn, TrayAccounts::pagesOn, STUBS);
+          +        return hideWith(holder, reels, TrayAccounts::mutedOn, TrayAccounts::pagesOn, reader());
+               }
+           
+               static List<Object> hideWith(Object holder, List<Object> reels, BooleanSupplier mutedOn, BooleanSupplier pagesOn,
+                       Reader reader) {
+                   if (reels == null || reels.isEmpty()) return reels;
+                   try {
+          +            if (MutedStories.on()) return onlyMuted(holder, reels, reader);
+                       boolean muted = mutedOn.getAsBoolean();
+                       boolean pages = pagesOn.getAsBoolean();
+                       if (!muted && !pages) return reels;
+          @@ -140,6 +141,46 @@ public final class TrayAccounts {
+                   }
+               }
+           
+          +    /**
+          +     * [reels] without the ordinary stories of accounts you haven't muted, for {@link MutedStories}, or
+          +     * [reels] itself when none is of a muted account.
+          +     */
+          +    private static List<Object> onlyMuted(Object holder, List<Object> reels, Reader reader) {
+          +        Object session = reader.session(holder);
+          +        if (session == null) return reels;
+          +        List<Object> kept = new ArrayList<>(reels.size());
+          +        int found = 0;
+          +        for (Object reel : reels) {
+          +            if (reel == null) {
+          +                kept.add(null);
+          +                continue;
+          +            }
+          +            int state = reader.seen(session, reel);
+          +            if (state != 0 && state != 1) {
+          +                kept.add(reel);
+          +            } else if (reader.muted(reel)) {
+          +                kept.add(reel);
+          +                found++;
+          +            }
+          +        }
+          +        return found == 0 ? reels : kept;
+          +    }
+          +
+          +    /** Whether [reel] is an ordinary story reel of an account you've muted. */
+          +    static boolean mutedStory(Object session, Object reel, Reader reader) {
+          +        int state = reader.seen(session, reel);
+          +        return (state == 0 || state == 1) && reader.muted(reel);
+          +    }
+          +
+          +    /** Stands in for the patched stubs in {@link MutedStories}' tests, or null to ask them. */
+          +    @Nullable
+          +    static volatile Reader readerForTests;
+          +
+          +    static Reader reader() {
+          +        Reader forced = readerForTests;
+          +        return forced != null ? forced : STUBS;
+          +    }
+          +
+               /** Why [reel] goes, {@link #MUTED} or {@link #PAGE}, or null when it stays. */
+               private static String why(Object session, Object reel, boolean muted, boolean pages, Reader reader) {
+                   int state = reader.seen(session, reel);
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/FollowingMixTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/FollowingMixTest.java
+          index 4a7e2a978..972cf5625 100644
+          --- a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/FollowingMixTest.java
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/FollowingMixTest.java
+          @@ -73,6 +73,50 @@ public class FollowingMixTest {
+                   return kept;
+               }
+           
+          +    /**
+          +     * Only accounts you follow keeps a Home list with no paging source on Following: For you's cursor
+          +     * is dropped once, Following's own is carried on, and a fetcher with a source is left alone.
+          +     */
+          +    @Test
+          +    public void onlyAccountsYouFollowAsksForFollowingFromAListWithNoSource() {
+          +        Settings.FOLLOWING_MIX.save(false);
+          +        Settings.ONLY_FOLLOWING.save(true);
+          +        try {
+          +            assertNull("For you's cursor means nothing to Following", loadMore("h1"));
+          +            assertEquals(FollowingMix.FOLLOWING, built());
+          +            assertEquals("Following's cursor becomes Home's", "f1", reply("f1", true));
+          +
+          +            assertEquals("f1", loadMore("f1"));
+          +            assertEquals(FollowingMix.FOLLOWING, built());
+          +            assertEquals("the end of Following is Home's end", "f2", FollowingMix.nextCursor("f2"));
+          +            assertEquals(0, FollowingMix.moreAvailable(0));
+          +
+          +            assertNull("a refresh starts at the top", FollowingMix.cursor(null, 1, null));
+          +            assertEquals(FollowingMix.FOLLOWING, built());
+          +
+          +            assertEquals("Favorites keeps its own", "v1", FollowingMix.cursor("v1", 0, "favorites"));
+          +            assertNull(built());
+          +            assertEquals(3, counted(FollowingMix.KEPT));
+          +        } finally {
+          +            Settings.ONLY_FOLLOWING.resetToDefault();
+          +        }
+          +    }
+          +
+          +    /** A page that never came leaves Home's For you cursor, which isn't sent to Following on the next try. */
+          +    @Test
+          +    public void aFollowingPageThatFailedIsAskedForFromItsTopAgain() {
+          +        Settings.FOLLOWING_MIX.save(false);
+          +        Settings.ONLY_FOLLOWING.save(true);
+          +        try {
+          +            assertNull(loadMore("h1"));
+          +            assertEquals(FollowingMix.FOLLOWING, built());
+          +            assertNull(loadMore("h1"));
+          +            assertEquals(FollowingMix.FOLLOWING, built());
+          +        } finally {
+          +            Settings.ONLY_FOLLOWING.resetToDefault();
+          +        }
+          +    }
+          +
+               @Test
+               public void forYouAndFollowingTakeTurnsWithTheirOwnCursors() {
+                   assertNull("a head load asks for the first page", FollowingMix.cursor(null, 1, null));
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
-          index 22e1d64..5415ee6 100644
+          index 22e1d6482..5415ee6a8 100644
           --- a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
           +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/HomeNextPageTest.java
           @@ -158,6 +158,7 @@ public class HomeNextPageTest {
@@ -169,7 +829,7 @@ jobs:
           @@ -603,6 +604,28 @@ public class HomeNextPageTest {
                    assertEquals(1, counted(HomeNextPage.HELD));
                }
-
+           
           +    /**
           +     * 459.0.0.47.68 names Following's feed "following", not "homecoming_following", so its list was
           +     * taken for another feed's: its short pages were never asked past, and with For you built before
@@ -207,7 +867,7 @@ jobs:
           @@ -819,6 +842,26 @@ public class HomeNextPageTest {
                    assertEquals(HomeNextPage.END_CAP, counted(HomeNextPage.ASKED));
                }
-
+           
           +    /** Short pages that keep a post each still fill the feed, so a list at its end goes on past END_CAP. */
           +    @Test
           +    public void shortPagesThatKeepPostsLetAListAtItsEndGoOnAsking() {
@@ -231,6 +891,407 @@ jobs:
                /** Past the cap, a list that still scrolls, or one that can't say, waits for the scroll as before. */
                @Test
                public void pastTheCapAListThatScrollsOrCantSayWaitsForTheScroll() {
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/ViewHiderTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/ViewHiderTest.java
+          index 827feb447..c3e914f9f 100644
+          --- a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/ViewHiderTest.java
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/feed/ViewHiderTest.java
+          @@ -132,6 +132,30 @@ public class ViewHiderTest {
+                   assertEquals(View.GONE, target.getVisibility());
+               }
+           
+          +    @Test
+          +    public void aScrollFrameLooksNothingThroughUnderAViewThatIsGone() throws Exception {
+          +        FrameLayout away = new FrameLayout(activity);
+          +        for (int i = 0; i < 500; i++) away.addView(view(0, "row"));
+          +        TextView behind = view(targetId, "follow");
+          +        away.addView(behind);
+          +        away.setVisibility(View.GONE);
+          +        root.addView(away);
+          +        show();
+          +        hider(null).watch(activity);
+          +        frame();
+          +        scrolled();
+          +        frame();
+          +
+          +        assertTrue("views looked at: " + hider.lookedAtForTests(), hider.lookedAtForTests() < 100);
+          +        assertEquals(View.VISIBLE, behind.getVisibility());
+          +
+          +        // Shown again, the page is laid out, and that frame looks through it before it's drawn.
+          +        away.setVisibility(View.VISIBLE);
+          +        layout();
+          +        assertTrue(frame());
+          +        assertEquals(View.GONE, behind.getVisibility());
+          +    }
+          +
+               @Test
+               public void hidesOnlyTheNamedViewsAndCancelsTheFrameThatWouldShowThem() {
+                   LinearLayout column = new LinearLayout(activity);
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java
+          new file mode 100644
+          index 000000000..765619037
+          --- /dev/null
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java
+          @@ -0,0 +1,115 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.stories;
+          +
+          +import static org.junit.Assert.assertEquals;
+          +import static org.junit.Assert.assertFalse;
+          +import static org.junit.Assert.assertSame;
+          +import static org.junit.Assert.assertTrue;
+          +
+          +import java.util.ArrayList;
+          +import java.util.Arrays;
+          +import java.util.List;
+          +
+          +import org.junit.After;
+          +import org.junit.Before;
+          +import org.junit.Rule;
+          +import org.junit.Test;
+          +import org.junit.runner.RunWith;
+          +import org.robolectric.RobolectricTestRunner;
+          +
+          +import app.hushgram.extension.instagram.settings.Settings;
+          +import app.hushgram.extension.shared.SettingsContextRule;
+          +
+          +/** The muted stories button's row: only muted accounts after one tap, the whole row after another. */
+          +@RunWith(RobolectricTestRunner.class)
+          +public class MutedStoriesTest {
+          +    @Rule public final SettingsContextRule settingsContext = new SettingsContextRule();
+          +
+          +    private static final Object CONTROLLER = new Object();
+          +    private static final Object VIEWER = new Object();
+          +
+          +    private List<Object> drawn;
+          +
+          +    @Before
+          +    public void standIn() {
+          +        MutedStories.resetForTests();
+          +        TrayAccounts.mutedReaderForTests = true;
+          +        TrayAccounts.readerForTests = new TrayAccounts.Reader() {
+          +            @Override public Object session(Object holder) {
+          +                return holder == CONTROLLER || holder == VIEWER ? "account" : null;
+          +            }
+          +
+          +            @Override public int seen(Object session, Object reel) {
+          +                return "own".equals(reel) ? WatchedStories.OWN : "live".equals(reel) ? WatchedStories.PINNED : 0;
+          +            }
+          +
+          +            @Override public boolean muted(Object reel) {
+          +                return reel.toString().startsWith("quiet");
+          +            }
+          +
+          +            @Override public int professional(Object reel) {
+          +                return TrayAccounts.UNSAID;
+          +            }
+          +        };
+          +        MutedStories.pusher = (holder, reels) -> drawn = MutedStories.tray(holder, reels);
+          +    }
+          +
+          +    @After
+          +    public void restore() {
+          +        MutedStories.resetForTests();
+          +        TrayAccounts.mutedReaderForTests = null;
+          +        TrayAccounts.readerForTests = null;
+          +        Settings.HIDE_MUTED_STORIES.resetToDefault();
+          +        Settings.MUTED_STORIES_BUTTON.resetToDefault();
+          +    }
+          +
+          +    private static List<Object> row() {
+          +        return new ArrayList<>(Arrays.asList("own", "ana", "quiet1", "live", "bia", "quiet2"));
+          +    }
+          +
+          +    @Test
+          +    public void oneTapShowsOnlyTheMutedAndAnotherPutsTheRowBack() {
+          +        List<Object> row = row();
+          +        assertSame("nothing changes before a tap", row, MutedStories.tray(CONTROLLER, row));
+          +
+          +        assertEquals(2, MutedStories.toggle());
+          +        assertTrue(MutedStories.on());
+          +        assertEquals(Arrays.asList("own", "quiet1", "live", "quiet2"), drawn);
+          +        assertEquals("the viewer the row opens plays the same accounts",
+          +                Arrays.asList("own", "quiet1", "live", "quiet2"), WatchedStories.hide(VIEWER, row()));
+          +
+          +        assertEquals(-1, MutedStories.toggle());
+          +        assertFalse(MutedStories.on());
+          +        assertEquals(row(), drawn);
+          +    }
+          +
+          +    /** With Hide stories you've muted on, they're out of the usual row and still a tap away. */
+          +    @Test
+          +    public void theMutedStayATapAwayWhileTheyreHidden() {
+          +        Settings.HIDE_MUTED_STORIES.save(true);
+          +        assertEquals(Arrays.asList("own", "ana", "live", "bia"), MutedStories.tray(CONTROLLER, row()));
+          +        assertEquals(2, MutedStories.toggle());
+          +        assertEquals(Arrays.asList("own", "quiet1", "live", "quiet2"), drawn);
+          +        MutedStories.toggle();
+          +        assertEquals(Arrays.asList("own", "ana", "live", "bia"), drawn);
+          +    }
+          +
+          +    @Test
+          +    public void withNoneLoadedTheRowStays() {
+          +        MutedStories.tray(CONTROLLER, new ArrayList<>(Arrays.asList("own", "ana")));
+          +        assertEquals(0, MutedStories.toggle());
+          +        assertFalse(MutedStories.on());
+          +    }
+          +
+          +    @Test
+          +    public void theSwitchOffTakesTheButtonAndTheRowBack() {
+          +        MutedStories.tray(CONTROLLER, row());
+          +        MutedStories.toggle();
+          +        Settings.MUTED_STORIES_BUTTON.save(false);
+          +        assertFalse(MutedStories.on());
+          +        assertEquals(row(), MutedStories.tray(CONTROLLER, row()));
+          +    }
+          +}
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/shared/ViewWatcherTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/shared/ViewWatcherTest.java
+          index f72b4ea84..49384d49c 100644
+          --- a/extensions/instagram/src/test/java/app/hushgram/extension/shared/ViewWatcherTest.java
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/shared/ViewWatcherTest.java
+          @@ -295,6 +295,69 @@ public class ViewWatcherTest {
+                   assertFalse(ViewWatcher.joined(activity, unwanted));
+               }
+           
+          +    private static final int REPEATS = 2000;
+          +
+          +    /** The bytes this thread makes running [work] [REPEATS] times, or -1 where the JVM can't count them. */
+          +    private static long allocated(Runnable work) throws Exception {
+          +        Object threads = Class.forName("java.lang.management.ManagementFactory").getMethod("getThreadMXBean").invoke(null);
+          +        Class<?> counting = Class.forName("com.sun.management.ThreadMXBean");
+          +        if (!counting.isInstance(threads) || !(Boolean) counting.getMethod("isThreadAllocatedMemorySupported").invoke(threads)) {
+          +            return -1;
+          +        }
+          +        counting.getMethod("setThreadAllocatedMemoryEnabled", boolean.class).invoke(threads, true);
+          +        Method bytes = counting.getMethod("getThreadAllocatedBytes", long.class);
+          +        long thread = Thread.currentThread().getId();
+          +        for (int i = 0; i < REPEATS; i++) work.run();
+          +        long before = (Long) bytes.invoke(threads, thread);
+          +        for (int i = 0; i < REPEATS; i++) work.run();
+          +        return (Long) bytes.invoke(threads, thread) - before;
+          +    }
+          +
+          +    @Test
+          +    public void aKnownViewIdIsAnsweredWithNothingMade() throws Exception {
+          +        ResourceIdCache ids = new ResourceIdCache();
+          +        String pkg = Utils.resourcePackage(activity);
+          +        ids.putForTests(pkg, "row_feed_follow", 0x7f0b1234);
+          +        assertEquals(0x7f0b1234, ids.resolve(activity.getResources(), pkg, "row_feed_follow", false));
+          +
+          +        long made = allocated(() -> ids.resolve(activity.getResources(), pkg, "row_feed_follow", false));
+          +        org.junit.Assume.assumeTrue(made >= 0);
+          +        // A key built per lookup made a string of at least 40 bytes each time.
+          +        assertTrue("bytes made for " + REPEATS + " lookups: " + made, made < REPEATS * 8L);
+          +    }
+          +
+          +    /** A member that does nothing in its frames, so what a frame makes is the watcher's own. */
+          +    private static final class Quiet implements ViewWatcher.Member {
+          +        @Override public boolean wanted() {
+          +            return true;
+          +        }
+          +
+          +        @Override public boolean preDraw(Activity owner, boolean laidOut) {
+          +            return false;
+          +        }
+          +
+          +        @Override public boolean followsScrolls() {
+          +            return true;
+          +        }
+          +    }
+          +
+          +    @Test
+          +    public void aFrameGoesThroughItsMembersWithNothingMade() throws Exception {
+          +        Runnable preDraw = () -> tree().dispatchOnPreDraw();
+          +        long bare = allocated(preDraw);
+          +        org.junit.Assume.assumeTrue(bare >= 0);
+          +        Quiet[] quiet = {new Quiet(), new Quiet(), new Quiet()};
+          +        for (Quiet member : quiet) ViewWatcher.join(activity, member);
+          +        try {
+          +            long watched = allocated(preDraw);
+          +            // A copy of the members per frame made a list and its array, at least 56 bytes each time.
+          +            assertTrue("bytes made by " + REPEATS + " frames: " + watched + ", " + bare + " with no member",
+          +                    watched - bare < REPEATS * 8L);
+          +        } finally {
+          +            for (Quiet member : quiet) ViewWatcher.leave(activity, member);
+          +        }
+          +    }
+          +
+               @Test
+               public void theThreeViewHelpersOnTogetherAddOnePreDrawListener() throws Exception {
+                   int preDraws = preDraws();
+          diff --git a/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ResourceIdCache.java b/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ResourceIdCache.java
+          index d8acbcd1c..e5392969c 100644
+          --- a/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ResourceIdCache.java
+          +++ b/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ResourceIdCache.java
+          @@ -13,7 +13,11 @@ import java.util.Map;
+           
+           /** Resolves resource ids once while allowing dynamic feature packages to appear later. */
+           public final class ResourceIdCache {
+          -    private final Map<String, Integer> ids = new HashMap<>();
+          +    /**
+          +     * The ids by package, then by name. Hooks ask for an id on every frame a list scrolls, so a
+          +     * known one is answered with no key built for the lookup (#341, #911).
+          +     */
+          +    private final Map<String, Map<String, Integer>> ids = new HashMap<>();
+           
+               /**
+                * Resolves an id by name and package. A zero result is cached unless the package may load
+          @@ -25,8 +29,8 @@ public final class ResourceIdCache {
+                       String name,
+                       boolean retryMissing
+               ) {
+          -        String key = packageName + ":" + name;
+          -        Integer cached = ids.get(key);
+          +        Map<String, Integer> named = ids.get(packageName);
+          +        Integer cached = named == null ? null : named.get(name);
+                   if (cached != null) {
+                       return cached;
+                   }
+          @@ -38,14 +42,23 @@ public final class ResourceIdCache {
+                       id = 0;
+                   }
+                   if (id != 0 || !retryMissing) {
+          -            ids.put(key, id);
+          +            put(packageName, name, id);
+                   }
+                   return id;
+               }
+           
+          +    private void put(String packageName, String name, int id) {
+          +        Map<String, Integer> named = ids.get(packageName);
+          +        if (named == null) {
+          +            named = new HashMap<>();
+          +            ids.put(packageName, named);
+          +        }
+          +        named.put(name, id);
+          +    }
+          +
+               /** Supplies a deterministic id for an isolated test fixture. */
+               public synchronized void putForTests(String packageName, String name, int id) {
+          -        ids.put(packageName + ":" + name, id);
+          +        put(packageName, name, id);
+               }
+           
+               /** Clears values when a host activity or dynamic resource package is replaced. */
+          diff --git a/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ViewWatcher.java b/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ViewWatcher.java
+          index 8b422364b..6e0a98553 100644
+          --- a/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ViewWatcher.java
+          +++ b/extensions/shared/library/src/main/java/app/hushgram/extension/shared/ViewWatcher.java
+          @@ -132,6 +132,12 @@ public final class ViewWatcher {
+                       View.OnAttachStateChangeListener {
+                   private final WeakReference<Activity> activity;
+                   private final Map<Member, Boolean> members = new LinkedHashMap<>();
+          +        /**
+          +         * The members in the order they joined, copied once each time one joins or leaves and never
+          +         * changed after, so a frame goes through them with nothing made (#341, #911) and a member
+          +         * that leaves in its own pre-draw doesn't upset the frame's walk.
+          +         */
+          +        private Member[] order = new Member[0];
+                   @Nullable
+                   private ViewTreeObserver observer;
+                   private boolean waiting;
+          @@ -144,6 +150,7 @@ public final class ViewWatcher {
+                       Activity owner = activity.get();
+                       if (owner == null || members.containsKey(member)) return;
+                       members.put(member, Boolean.TRUE);
+          +            order = members.keySet().toArray(new Member[0]);
+                       View decor = owner.getWindow().getDecorView();
+                       if (observer != null) {
+                           decor.invalidate();
+          @@ -159,7 +166,9 @@ public final class ViewWatcher {
+           
+                   /** Answers true when [member] was the last, and the listeners are off. */
+                   boolean remove(Member member) {
+          -            if (members.remove(member) == null || !members.isEmpty()) return false;
+          +            if (members.remove(member) == null) return false;
+          +            order = members.keySet().toArray(new Member[0]);
+          +            if (!members.isEmpty()) return false;
+                       ViewTreeObserver tree = observer;
+                       observer = null;
+                       if (tree != null && tree.isAlive()) {
+          @@ -200,15 +209,15 @@ public final class ViewWatcher {
+           
+                   @Override
+                   public void onGlobalLayout() {
+          -            for (Map.Entry<Member, Boolean> each : members.entrySet()) each.setValue(Boolean.TRUE);
+          +            for (Member member : order) members.put(member, Boolean.TRUE);
+                   }
+           
+                   @Override
+                   public void onScrollChanged() {
+                       boolean any = false;
+          -            for (Map.Entry<Member, Boolean> each : members.entrySet()) {
+          -                if (each.getKey().followsScrolls()) {
+          -                    each.setValue(Boolean.TRUE);
+          +            for (Member member : order) {
+          +                if (member.followsScrolls()) {
+          +                    members.put(member, Boolean.TRUE);
+                               any = true;
+                           }
+                       }
+          @@ -220,8 +229,7 @@ public final class ViewWatcher {
+                   public boolean onPreDraw() {
+                       Activity owner = activity.get();
+                       boolean changed = false;
+          -            // A copy, since a member may leave in its own pre-draw.
+          -            for (Member member : new ArrayList<>(members.keySet())) {
+          +            for (Member member : order) {
+                           Boolean laidOut = members.get(member);
+                           if (laidOut == null) continue;
+                           members.put(member, Boolean.FALSE);
+          diff --git a/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/HideWatchedStories.kt b/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/HideWatchedStories.kt
+          index 0a92c6d74..7841089bd 100644
+          --- a/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/HideWatchedStories.kt
+          +++ b/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/HideWatchedStories.kt
+          @@ -34,6 +34,10 @@ import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodRefere
+           internal const val WATCHED_STORIES = "$EXTENSION_PACKAGE/stories/WatchedStories;"
+           internal const val WATCHED_HIDE = "$WATCHED_STORIES->hide(Ljava/lang/Object;Ljava/util/List;)Ljava/util/List;"
+           
+          +/** Takes the whole row for the muted stories button, then hands it on to [WATCHED_HIDE]'s own code. */
+          +internal const val MUTED_STORIES = "$EXTENSION_PACKAGE/stories/MutedStories;"
+          +internal const val MUTED_TRAY = "$MUTED_STORIES->tray(Ljava/lang/Object;Ljava/util/List;)Ljava/util/List;"
+          +
+           /** What Home's stories tray controller traces as it hands its adapter the tray's reels. */
+           internal const val WATCHED_TRAY_REFRESH = "MainFeedReelTrayController.refreshStoriesTrayAdapter"
+           
+          @@ -346,15 +350,32 @@ internal fun BytecodePatchContext.hideWatchedStories(found: WatchedTraySites) {
+               )
+           
+               // Every list the tray's adapter gets, at the push's first instruction, which nothing jumps back to.
+          -    mutableClassDefBy(found.controller).methods.single {
+          +    val push = mutableClassDefBy(found.controller).methods.single {
+                   it.name == found.push && it.watchedParameters() == listOf(found.controller, WATCHED_LIST)
+          -    }.addInstructions(
+          +    }
+          +    push.addInstructions(
+                   0,
+                   """
+          -            invoke-static/range { p0 .. p1 }, $WATCHED_HIDE
+          +            invoke-static/range { p0 .. p1 }, $MUTED_TRAY
+                       move-result-object p1
+                   """,
+               )
+          +    // The muted stories button draws the row again through the same push, so the extension has to reach it.
+          +    push.setAccessFlags(
+          +        (push.accessFlags and (AccessFlags.PRIVATE.value or AccessFlags.PROTECTED.value).inv()) or AccessFlags.PUBLIC.value,
+          +    )
+          +    fillStub(
+          +        MUTED_STORIES, "push", "V", 3,
+          +        """
+          +            instance-of v0, p0, ${found.controller}
+          +            if-eqz v0, :none
+          +            check-cast p0, ${found.controller}
+          +            invoke-static { p0, p1 }, ${found.controller}->${found.push}(${found.controller}$WATCHED_LIST)V
+          +            :none
+          +            return-void
+          +        """,
+          +        listOf(WATCHED_OBJECT, WATCHED_LIST),
+          +    )
+           
+               // Each read of the tray in the viewer's reload, last first so the earlier places stay put.
+               for (read in found.reads.sortedByDescending { it.at }) {
           FIM_DO_PATCH
           git apply --verbose "$RUNNER_TEMP/fix.patch"
           # A lista do autor nao traz o checksum de alguns arquivos de descricao (.pom/.module).
@@ -247,9 +1308,9 @@ jobs:
       - name: Guardar o arquivo .mpp
         uses: actions/upload-artifact@v4
         with:
-          name: hushgram-corrigido-v4
+          name: hushgram-corrigido-v5
           path: patches/build/release/*.mpp
           if-no-files-found: error
 
       - name: Testar a parte alterada
-        run: bash ./gradlew --no-daemon :extensions:instagram:testDebugUnitTest --tests '*HomeNextPageTest'
+        run: bash ./gradlew --no-daemon :extensions:instagram:testDebugUnitTest --tests '*HomeNextPageTest' --tests '*FollowingMixTest' --tests '*MutedStoriesTest' --tests '*TrayAccountsTest' --tests '*WatchedStoriesTest' --tests '*GhostHeaderButtonTest' --tests '*HistoryHeaderButtonTest' --tests '*ViewWatcherTest' --tests '*ViewHiderTest'
