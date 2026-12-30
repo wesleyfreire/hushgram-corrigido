@@ -340,6 +340,69 @@ jobs:
                    return SUGGESTED.equals(source) && !Settings.HIDE_SUGGESTED_POSTS.get();
                }
            
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/StoryPager.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/StoryPager.java
+          new file mode 100644
+          index 000000000..eabaf2ec3
+          --- /dev/null
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/StoryPager.java
+          @@ -0,0 +1,57 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.feed;
+          +
+          +import android.view.View;
+          +import android.view.ViewParent;
+          +
+          +import androidx.annotation.Nullable;
+          +
+          +/**
+          + * The pager the story viewer turns from one person to the next in, the same class a post's carousel
+          + * uses, so it's read and turned the way {@link CarouselArrows} does. The turn is the bridge the
+          + * Carousel arrows patch writes, whatever that patch's switch says.
+          + */
+          +public final class StoryPager {
+          +    private static final int DEPTH = 30;
+          +
+          +    private StoryPager() {
+          +    }
+          +
+          +    /** The pager holding [page], a story's page, or null. */
+          +    @Nullable
+          +    public static View above(@Nullable View page) {
+          +        ViewParent parent = page == null ? null : page.getParent();
+          +        for (int i = 0; i < DEPTH && parent instanceof View; i++, parent = parent.getParent()) {
+          +            if (CarouselArrows.kind((View) parent) != null) return (View) parent;
+          +        }
+          +        return null;
+          +    }
+          +
+          +    /** Which page [pager] shows, or -1. */
+          +    public static int index(View pager) {
+          +        try {
+          +            CarouselArrows.Pager reads = CarouselArrows.kind(pager);
+          +            return reads == null ? -1 : reads.index(pager);
+          +        } catch (ReflectiveOperationException failure) {
+          +            return -1;
+          +        }
+          +    }
+          +
+          +    /** How many pages [pager] has, or 0. */
+          +    public static int count(View pager) {
+          +        try {
+          +            CarouselArrows.Pager reads = CarouselArrows.kind(pager);
+          +            return reads == null ? 0 : reads.count(pager);
+          +        } catch (ReflectiveOperationException failure) {
+          +            return 0;
+          +        }
+          +    }
+          +
+          +    /** Slides [pager] [step] pages on. */
+          +    public static void go(View pager, int step) {
+          +        CarouselArrows.go(pager, step);
+          +    }
+          +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/ViewHider.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/ViewHider.java
           index 13fa2d7fa..bf37d010d 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/feed/ViewHider.java
@@ -388,14 +451,15 @@ jobs:
                            for (int i = 0; i < group.getChildCount(); i++) {
                                View child = group.getChildAt(i);
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
-          index e36276278..24e71089c 100644
+          index e36276278..65995d722 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
-          @@ -110,6 +110,7 @@ public final class GhostHeaderButton {
+          @@ -110,6 +110,8 @@ public final class GhostHeaderButton {
                    HomeMenuButton.place(header);
                    // After the menu button, so it can go in right before it.
                    HistoryHeaderButton.place(header);
           +        MutedStoriesButton.place(header);
+          +        StoryGridModeButton.place(header);
                    HeartCount.show(header);
                    HomeLogo.center(header);
                }
@@ -588,7 +652,7 @@ jobs:
           +    }
           +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
-          index c1bab35d8..03ab1022b 100644
+          index c1bab35d8..4ef377bde 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/PatchFamily.java
           @@ -160,7 +160,7 @@ public enum PatchFamily {
@@ -600,20 +664,21 @@ jobs:
                        Settings.HIDE_STORIES_TRAY, Settings.KEEP_TRAY_IN_FEED, Settings.HIDE_MUSIC_CARD, Settings.HIDE_STORY_SUGGESTIONS,
                        Settings.HIDE_ADD_YOURS_CARDS, Settings.FILTER_TRAY_BY_BADGE),
                STORY_RING(FamilyNames.STORY_RING, "storyRingSize", null, Settings.STORY_RING, Settings.HIDE_OTHER_STORY_RINGS,
-          @@ -405,7 +405,7 @@ public enum PatchFamily {
+          @@ -405,7 +405,8 @@ public enum PatchFamily {
                REEL_ORIGIN(FamilyNames.REEL_ORIGIN, "reelOrigin", null, Settings.FIND_REEL_ORIGIN,
                        Settings.FIND_REEL_ORIGIN_ON_TAP),
                STORY_DOWNLOAD(FamilyNames.STORY_DOWNLOAD, "storyDownload", null, Settings.DOWNLOAD_STORIES,
           -            Settings.DOWNLOAD_BUTTON_ON_STORIES, Settings.STORY_HIGHLIGHT_COVER, Settings.TEXT_BUTTON_ON_STORIES,
-          +            Settings.DOWNLOAD_BUTTON_ON_STORIES, Settings.STORY_GRID, Settings.STORY_GRID_BUTTON, Settings.STORY_HIGHLIGHT_COVER, Settings.TEXT_BUTTON_ON_STORIES,
+          +            Settings.DOWNLOAD_BUTTON_ON_STORIES, Settings.STORY_GRID, Settings.STORY_GRID_MODE_BUTTON,
+          +            Settings.STORY_GRID_BUTTON, Settings.STORY_HIGHLIGHT_COVER, Settings.TEXT_BUTTON_ON_STORIES,
                        Settings.STORY_COPY_TEXT_IN_MENU),
                VIDEO_DOWNLOAD(FamilyNames.VIDEO_DOWNLOAD, "videoDownload", null, Settings.DOWNLOAD_VIDEOS, Settings.DOWNLOAD_PHOTOS,
                        Settings.POST_DETAILS, Settings.POST_MENU_BLOCK, Settings.POST_MENU_SPEED,
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
-          index 1de78b849..397dc4394 100644
+          index 1de78b849..8fdbb4e85 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/Settings.java
-          @@ -2006,6 +2006,22 @@ public class Settings extends BaseSettings {
+          @@ -2006,6 +2006,25 @@ public class Settings extends BaseSettings {
                public static final BooleanSetting HIDE_MUTED_STORIES =
                        new BooleanSetting("hushgram_hide_muted_stories", FALSE);
            
@@ -630,6 +695,9 @@ jobs:
           +     */
           +    public static final BooleanSetting STORY_GRID = new BooleanSetting("hushgram_story_grid", TRUE);
           +
+          +    /** A button on Home's header that turns {@link #STORY_GRID} on and off. On to start in this build. */
+          +    public static final BooleanSetting STORY_GRID_MODE_BUTTON = new BooleanSetting("hushgram_story_grid_mode_button", TRUE);
+          +
           +    /** A button at the top of a story that opens the same grid. On to start in this build. */
           +    public static final BooleanSetting STORY_GRID_BUTTON = new BooleanSetting("hushgram_story_grid_button", TRUE);
           +
@@ -637,7 +705,7 @@ jobs:
                 * Business and creator accounts, left out of the stories tray at the top of Home and the story
                 * viewer it opens ({@link app.hushgram.extension.instagram.stories.TrayAccounts}, #940). Off to start.
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
-          index 7fe440d12..76fd33004 100644
+          index 7fe440d12..28957185e 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoriesCategory.java
           @@ -81,6 +81,9 @@ final class StoriesCategory {
@@ -650,17 +718,144 @@ jobs:
                        }
                        if (PatchFamily.trayPagesInBuild()) {
                            stories.add(toggle(context, Settings.HIDE_PAGE_STORIES, L10n.t("Hide stories from business and creator accounts"),
-          @@ -344,6 +347,10 @@ final class StoriesCategory {
+          @@ -344,6 +347,12 @@ final class StoriesCategory {
                                        + "that live's viewer list. Other lives stay hidden.")));
                    }
                    if (build.contains(PatchFamily.STORY_DOWNLOAD)) {
           +            stories.add(toggle(context, Settings.STORY_GRID, "Abrir stories em grade",
           +                    "Ao tocar em uma pessoa, mostra todos os stories dela de uma vez, para voc\u00EA escolher qual ver."));
+          +            stories.add(toggle(context, Settings.STORY_GRID_MODE_BUTTON, "Bot\u00E3o da grade no in\u00EDcio",
+          +                    "P\u00F5e no topo do in\u00EDcio um bot\u00E3o que troca entre stories em grade e stories normais."));
           +            stories.add(toggle(context, Settings.STORY_GRID_BUTTON, "Bot\u00E3o da grade no story",
           +                    "P\u00F5e no topo de cada story um bot\u00E3o que abre a grade."));
                        stories.add(toggle(context, Settings.DOWNLOAD_STORIES, L10n.t("Download on stories"),
                                L10n.t("Adds Download to the menu of anyone's story, photo or video, saved at your download quality. "
                                        + "Off or paused, Instagram's own menu returns.")));
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoryGridModeButton.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoryGridModeButton.java
+          new file mode 100644
+          index 000000000..a9dc1de18
+          --- /dev/null
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoryGridModeButton.java
+          @@ -0,0 +1,119 @@
+          +/*
+          + * Copyright 2026 HushGram contributors
+          + * https://github.com/SysAdminDoc/HushGram
+          + */
+          +package app.hushgram.extension.instagram.settings;
+          +
+          +import android.content.Context;
+          +import android.util.TypedValue;
+          +import android.view.Gravity;
+          +import android.view.View;
+          +import android.widget.ImageView;
+          +import android.widget.LinearLayout;
+          +
+          +import androidx.annotation.Nullable;
+          +
+          +import app.hushgram.extension.instagram.download.FeedDownloadButton;
+          +import app.hushgram.extension.instagram.reels.HomeHeader;
+          +import app.hushgram.extension.instagram.stories.StoryGrid;
+          +import app.hushgram.extension.shared.Logger;
+          +import app.hushgram.extension.shared.Utils;
+          +import app.hushgram.extension.shared.diagnostics.HookStatus;
+          +import app.hushgram.extension.shared.settings.HushgramPause;
+          +
+          +/**
+          + * A button on Home's header, beside the plus, that says how a person's stories open: as a grid of all
+          + * of them ({@link StoryGrid}), its tiles solid, or as Instagram has them, its tiles outlines. The pick
+          + * stays until the next tap. Placed behind each header draw like the buttons beside it. Nothing here throws.
+          + */
+          +public final class StoryGridModeButton {
+          +    static final String ROUTE = FamilyNames.STORY_DOWNLOAD;
+          +    static final String PLACED = "Home header story grid button placed";
+          +    static final String NO_ROW = "Home header story grid button not placed, no row to put it in";
+          +
+          +    private StoryGridModeButton() { }
+          +
+          +    /** The button, its own type so the next draw finds it in the row. */
+          +    static final class Button extends ImageView {
+          +        Button(Context context) {
+          +            super(context);
+          +        }
+          +    }
+          +
+          +    /** Puts the button in, leaves the one there, or takes it out, as the switch and Pause say. */
+          +    public static void place(View header) {
+          +        try {
+          +            if (header == null) return;
+          +            boolean wanted = Utils.settingsReady() && !HushgramPause.isPaused() && Settings.STORY_GRID_MODE_BUTTON.get()
+          +                    && SettingsStatus.storyDownload();
+          +            LinearLayout start = HomeHeader.startRowOf(header);
+          +            LinearLayout row = start != null ? start : HomeHeader.endRowOf(header);
+          +            if (row == null) {
+          +                if (wanted) HookStatus.counted(ROUTE, NO_ROW);
+          +                return;
+          +            }
+          +            ImageView existing = in(row);
+          +            if (!wanted) {
+          +                if (existing != null) row.removeView(existing);
+          +                return;
+          +            }
+          +            if (existing != null) {
+          +                existing.invalidate();
+          +                return;
+          +            }
+          +            row.addView(create(header.getContext(), row.getChildCount() > 0 ? row.getChildAt(0) : null), params());
+          +            HookStatus.counted(ROUTE, PLACED);
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, "story grid button", failure);
+          +            Logger.printException(() -> "Story grid: could not put the button on Home's header", failure);
+          +        }
+          +    }
+          +
+          +    @Nullable
+          +    static ImageView in(LinearLayout row) {
+          +        for (int i = 0; i < row.getChildCount(); i++) {
+          +            View child = row.getChildAt(i);
+          +            if (child instanceof Button) return (ImageView) child;
+          +        }
+          +        return null;
+          +    }
+          +
+          +    static void press(View view) {
+          +        try {
+          +            if (!Utils.settingsReady() || HushgramPause.isPaused()) return;
+          +            boolean grid = !Settings.STORY_GRID.get();
+          +            Settings.STORY_GRID.save(grid);
+          +            view.invalidate();
+          +            Utils.showToastShort(grid ? "Stories em grade" : "Stories normais");
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(ROUTE, "story grid button tap", failure);
+          +            Logger.printException(() -> "Story grid: the button's tap failed", failure);
+          +        }
+          +    }
+          +
+          +    private static LinearLayout.LayoutParams params() {
+          +        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+          +                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+          +        params.gravity = Gravity.CENTER_VERTICAL;
+          +        return params;
+          +    }
+          +
+          +    private static Button create(Context context, @Nullable View neighbor) {
+          +        Button button = new Button(context);
+          +        button.setImageDrawable(new StoryGrid.Tiles(context.getResources().getDisplayMetrics().density,
+          +                FeedDownloadButton.iconColor(context), false, () -> Settings.STORY_GRID.get()));
+          +        button.setScaleType(ImageView.ScaleType.CENTER);
+          +        HomeHeader.padLike(button, neighbor);
+          +        button.setClickable(true);
+          +        button.setFocusable(true);
+          +        button.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+          +        TypedValue ripple = new TypedValue();
+          +        if (context.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
+          +                && ripple.resourceId != 0) {
+          +            button.setBackgroundResource(ripple.resourceId);
+          +        }
+          +        button.setContentDescription("Stories em grade");
+          +        button.setOnClickListener(StoryGridModeButton::press);
+          +        return button;
+          +    }
+          +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java
           new file mode 100644
           index 000000000..ca26784c1
@@ -818,10 +1013,10 @@ jobs:
                static void bind(@Nullable Object item, @Nullable Object holder, Reader reader, BooleanSupplier on,
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
           new file mode 100644
-          index 000000000..05be2669f
+          index 000000000..697cd071e
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
-          @@ -0,0 +1,331 @@
+          @@ -0,0 +1,337 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -847,6 +1042,7 @@ jobs:
           +import java.lang.ref.WeakReference;
           +import java.util.ArrayList;
           +import java.util.List;
+          +import java.util.function.BooleanSupplier;
           +import java.util.function.Predicate;
           +
           +import app.hushgram.extension.instagram.settings.FamilyNames;
@@ -862,6 +1058,8 @@ jobs:
           + * and from a button at the top of a story any time after that. The stories come from the list the
           + * viewer already holds, read the way the Download button's Save all reads it, so nothing is asked of
           + * Instagram but the pictures.
+          + *
+          + * <p>A swipe to either side goes to the next person's grid: the viewer's own pager turns under it.
           + *
           + * <p>{@link StoryDownloadButton#bind} hands over each story it's told of, and {@link StoryListHold}
           + * says which viewer is in front. The viewer binds the people on either side ahead of time, so the reel
@@ -900,7 +1098,7 @@ jobs:
           +
           +    /** Opens the grid. Tests stand in. */
           +    interface Opener {
-          +        void open(Activity activity, @Nullable Object viewer, List<Object> stories, View root);
+          +        void open(Activity activity, @Nullable Object viewer, Bound bound, List<Object> stories);
           +    }
           +
           +    static Opener opener = StoryGridScreen::open;
@@ -997,14 +1195,14 @@ jobs:
           +        if (root == null || stories.isEmpty()) return;
           +        Activity activity = StoryGridScreen.activityOf(root.getContext());
           +        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-          +        opener.open(activity, viewer, stories, root);
+          +        opener.open(activity, viewer, bound, stories);
           +        HookStatus.counted(ROUTE, OPENED);
           +        Logger.printDebug(() -> "Story grid: opened with " + stories.size() + " stories");
           +    }
           +
           +    /** The bound header on screen, or null while none is. */
           +    @Nullable
-          +    private static Bound front() {
+          +    static Bound front() {
           +        for (int i = RECENT.size() - 1; i >= 0; i--) {
           +            View root = RECENT.get(i).root.get();
           +            if (root != null && onScreen.test(root)) return RECENT.get(i);
@@ -1083,7 +1281,7 @@ jobs:
           +
           +        GridButton(Context context) {
           +            super(context);
-          +            setImageDrawable(new Tiles(context.getResources().getDisplayMetrics().density));
+          +            setImageDrawable(new Tiles(context.getResources().getDisplayMetrics().density, Color.WHITE, true, () -> false));
           +            setScaleType(ScaleType.CENTER);
           +            setClickable(true);
           +            setFocusable(true);
@@ -1092,22 +1290,25 @@ jobs:
           +        }
           +    }
           +
-          +    static final class Tiles extends Drawable {
+          +    /** Four small tiles: outlines, or solid while [solid] says so. */
+          +    public static final class Tiles extends Drawable {
           +        private final float unit;
+          +        private final BooleanSupplier solid;
           +        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
           +
-          +        Tiles(float density) {
+          +        public Tiles(float density, int color, boolean shadow, BooleanSupplier solid) {
           +            unit = density;
-          +            paint.setStyle(Paint.Style.STROKE);
+          +            this.solid = solid;
           +            paint.setStrokeWidth(1.8f * density);
-          +            paint.setColor(Color.WHITE);
-          +            paint.setShadowLayer(2 * density, 0, 0, 0x66000000);
+          +            paint.setColor(color);
+          +            if (shadow) paint.setShadowLayer(2 * density, 0, 0, 0x66000000);
           +        }
           +
           +        @Override
           +        public void draw(@NonNull Canvas canvas) {
           +            float x = getBounds().exactCenterX();
           +            float y = getBounds().exactCenterY();
+          +            paint.setStyle(solid.getAsBoolean() ? Paint.Style.FILL_AND_STROKE : Paint.Style.STROKE);
           +            for (int tile = 0; tile < 4; tile++) {
           +                float left = x + (tile % 2 == 0 ? -8 : 1.5f) * unit;
           +                float top = y + (tile < 2 ? -8 : 1.5f) * unit;
@@ -1155,16 +1356,17 @@ jobs:
           +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
           new file mode 100644
-          index 000000000..82570bb4a
+          index 000000000..788af93cf
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
-          @@ -0,0 +1,541 @@
+          @@ -0,0 +1,773 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
           + */
           +package app.hushgram.extension.instagram.stories;
           +
+          +import android.annotation.SuppressLint;
           +import android.app.Activity;
           +import android.app.Dialog;
           +import android.content.ActivityNotFoundException;
@@ -1185,6 +1387,7 @@ jobs:
           +import android.view.Gravity;
           +import android.view.MotionEvent;
           +import android.view.View;
+          +import android.view.ViewConfiguration;
           +import android.view.ViewGroup;
           +import android.view.Window;
           +import android.view.WindowInsets;
@@ -1207,6 +1410,7 @@ jobs:
           +
           +import app.hushgram.extension.instagram.download.PictureFetch;
           +import app.hushgram.extension.instagram.download.StoryGridMedia;
+          +import app.hushgram.extension.instagram.feed.StoryPager;
           +import app.hushgram.extension.shared.Utils;
           +import app.hushgram.extension.shared.diagnostics.HookStatus;
           +import app.hushgram.extension.shared.ui.Dim;
@@ -1247,19 +1451,24 @@ jobs:
           +    final List<Object> stories;
           +    private final Activity activity;
           +    private final WeakReference<Object> viewer;
-          +    private final WeakReference<View> under;
+          +    /** The person the grid shows, whose page is on screen under it. */
+          +    private StoryGrid.Bound current;
+          +    private final TextView who;
+          +    private final TextView count;
+          +    private final TextView loading;
+          +    private boolean turning;
           +    private boolean closed;
           +    /** What closing does to the story under the grid: goes on with it, or leaves it be. */
           +    private boolean playOn;
           +
-          +    private StoryGridScreen(Activity activity, @Nullable Object viewer, List<Object> stories, View root) {
+          +    private StoryGridScreen(Activity activity, @Nullable Object viewer, StoryGrid.Bound bound, List<Object> stories) {
           +        this.activity = activity;
           +        this.viewer = new WeakReference<>(viewer);
-          +        this.under = new WeakReference<>(root);
+          +        this.current = bound;
           +        this.stories = new ArrayList<>(stories);
           +        dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
           +
-          +        LinearLayout page = new LinearLayout(activity);
+          +        LinearLayout page = new Page();
           +        page.setOrientation(LinearLayout.VERTICAL);
           +        page.setBackgroundColor(Color.BLACK);
           +        keepOffTheBars(page);
@@ -1272,11 +1481,11 @@ jobs:
           +        back.setContentDescription("Voltar");
           +        back.setOnClickListener(tap -> leave());
           +        bar.addView(back, new LinearLayout.LayoutParams(Dim.dp(48), Dim.dp(48)));
-          +        TextView who = text(StoryGridMedia.owner(this.stories.get(0)), 18, true);
+          +        who = text("", 18, true);
           +        who.setSingleLine(true);
           +        who.setEllipsize(TextUtils.TruncateAt.END);
           +        bar.addView(who, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-          +        TextView count = text(this.stories.size() + (this.stories.size() == 1 ? " story" : " stories"), 14, false);
+          +        count = text("", 14, false);
           +        count.setTextColor(0xFFA8A8A8);
           +        count.setPaddingRelative(Dim.dp(8), 0, Dim.dp(4), 0);
           +        bar.addView(count);
@@ -1298,7 +1507,14 @@ jobs:
           +                HookStatus.threw(StoryGrid.ROUTE, StoryGrid.HOOK, failure);
           +            }
           +        });
-          +        page.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+          +        FrameLayout middle = new FrameLayout(activity);
+          +        middle.addView(grid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+          +        loading = text("Carregando...", 15, false);
+          +        loading.setVisibility(View.GONE);
+          +        middle.addView(loading, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+          +                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+          +        page.addView(middle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+          +        title();
           +
           +        dialog.setContentView(page);
           +        fill(dialog.getWindow());
@@ -1310,13 +1526,12 @@ jobs:
           +        });
           +    }
           +
-          +    static void open(Activity activity, @Nullable Object viewer, List<Object> stories, View root) {
+          +    static void open(Activity activity, @Nullable Object viewer, StoryGrid.Bound bound, List<Object> stories) {
           +        if (isOpen()) return;
-          +        StoryGridScreen screen = new StoryGridScreen(activity, viewer, stories, root);
+          +        StoryGridScreen screen = new StoryGridScreen(activity, viewer, bound, stories);
           +        screen.dialog.show();
           +        open = screen;
-          +        screen.hold();
-          +        for (long wait : HOLD_AGAIN_MS) Utils.runOnMainThreadDelayed(screen::hold, wait);
+          +        screen.settled();
           +    }
           +
           +    static boolean isOpen() {
@@ -1338,7 +1553,7 @@ jobs:
           +    private void hold() {
           +        try {
           +            Object held = viewer.get();
-          +            if (!closed && held != null) StoryListHold.playback.hold(held);
+          +            if (!closed && !turning && held != null) StoryListHold.playback.hold(held);
           +        } catch (Throwable failure) {
           +            HookStatus.threw(StoryGrid.ROUTE, "story grid pause", failure);
           +        }
@@ -1371,13 +1586,227 @@ jobs:
           +                if (activity.isFinishing() || activity.isDestroyed()) return;
           +                activity.onBackPressed();
           +                Utils.runOnMainThreadDelayed(() -> {
-          +                    View root = under.get();
+          +                    View root = current.root.get();
           +                    if (root != null && root.isAttachedToWindow() && StoryGrid.onScreen(root) && !isOpen()) play();
           +                }, CLOSED_MS);
           +            } catch (Throwable failure) {
           +                HookStatus.threw(StoryGrid.ROUTE, "story grid back", failure);
           +            }
           +        }, 30);
+          +    }
+          +
+          +    // ---- from one person to the next ---------------------------------------------------------------
+          +
+          +    /** Turns the story viewer's pager. Tests stand in. */
+          +    interface Pages {
+          +        int index(View page);
+          +
+          +        int count(View page);
+          +
+          +        void go(View page, int step);
+          +    }
+          +
+          +    static final Pages PAGER = new Pages() {
+          +        @Override
+          +        public int index(View page) {
+          +            View pager = StoryPager.above(page);
+          +            return pager == null ? -1 : StoryPager.index(pager);
+          +        }
+          +
+          +        @Override
+          +        public int count(View page) {
+          +            View pager = StoryPager.above(page);
+          +            return pager == null ? 0 : StoryPager.count(pager);
+          +        }
+          +
+          +        @Override
+          +        public void go(View page, int step) {
+          +            View pager = StoryPager.above(page);
+          +            if (pager != null) StoryPager.go(pager, step);
+          +        }
+          +    };
+          +
+          +    static Pages pages = PAGER;
+          +
+          +    /** The looks for the next person's stories: one plays the story to have it load, one gives the page up, and the last. */
+          +    static final int KICK = 20;
+          +    static final int PASS = 45;
+          +    static final int GIVE_UP = 90;
+          +
+          +    private void title() {
+          +        who.setText(stories.isEmpty() ? "" : StoryGridMedia.owner(stories.get(0)));
+          +        count.setText(stories.size() + (stories.size() == 1 ? " story" : " stories"));
+          +    }
+          +
+          +    /** The grid is on a person: their story is paused, and stories the viewer loads a little later join it. */
+          +    private void settled() {
+          +        hold();
+          +        for (long wait : HOLD_AGAIN_MS) {
+          +            Utils.runOnMainThreadDelayed(this::hold, wait);
+          +            Utils.runOnMainThreadDelayed(this::refresh, wait);
+          +        }
+          +    }
+          +
+          +    private void refresh() {
+          +        try {
+          +            if (closed || turning) return;
+          +            List<Object> now = StoryGrid.stories(current);
+          +            if (now.size() <= stories.size()) return;
+          +            stories.clear();
+          +            stories.addAll(now);
+          +            title();
+          +            ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(StoryGrid.ROUTE, StoryGrid.HOOK, failure);
+          +        }
+          +    }
+          +
+          +    /** Goes to the person [step] pages on, 1 or -1, as a swipe on Instagram's own viewer does. */
+          +    void turn(int step) {
+          +        try {
+          +            View page = current.root.get();
+          +            if (turning || closed) return;
+          +            int at = page == null ? -1 : pages.index(page);
+          +            if (at < 0) {
+          +                back();
+          +                Utils.showToastShort("N\u00E3o deu para passar de pessoa");
+          +                HookStatus.counted(StoryGrid.ROUTE, "story grid found no pager");
+          +                return;
+          +            }
+          +            if (at + step < 0 || at + step >= pages.count(page)) {
+          +                back();
+          +                Utils.showToastShort(step > 0 ? "\u00DAltima pessoa" : "Primeira pessoa");
+          +                return;
+          +            }
+          +            turning = true;
+          +            HookStatus.counted(StoryGrid.ROUTE, "story grid went to another person");
+          +            grid.animate().translationX(-step * width()).setDuration(140).withEndAction(() -> {
+          +                if (!turning) return;
+          +                grid.setVisibility(View.INVISIBLE);
+          +                loading.setVisibility(View.VISIBLE);
+          +            }).start();
+          +            pages.go(page, step);
+          +            look(page, at, current.reel.get(), step, 0);
+          +        } catch (Throwable failure) {
+          +            turning = false;
+          +            back();
+          +            HookStatus.threw(StoryGrid.ROUTE, "story grid turn", failure);
+          +        }
+          +    }
+          +
+          +    /** Waits for the page [step] on from page [at] to be on screen with its stories, [reel] being the one left. */
+          +    private void look(View page, int at, @Nullable Object reel, int step, int looks) {
+          +        Utils.runOnMainThreadDelayed(() -> {
+          +            try {
+          +                if (closed) return;
+          +                int now = pages.index(page);
+          +                StoryGrid.Bound front = StoryGrid.front();
+          +                Object next = front == null ? null : front.reel.get();
+          +                List<Object> found = now == at || next == null || next == reel ? null : StoryGrid.stories(front);
+          +                if (found != null && !found.isEmpty()) {
+          +                    arrive(front, found, step);
+          +                } else if (looks >= GIVE_UP) {
+          +                    turning = false;
+          +                    loading.setVisibility(View.GONE);
+          +                    back();
+          +                    Utils.showToastShort("N\u00E3o carregou. Tente de novo.");
+          +                } else {
+          +                    if (looks == KICK) play();
+          +                    // A page with no stories of anyone's, an ad's or a card's, is passed by.
+          +                    if (looks == PASS && now >= 0 && now != at && now + step >= 0 && now + step < pages.count(page)) pages.go(page, step);
+          +                    look(page, at, reel, step, looks + 1);
+          +                }
+          +            } catch (Throwable failure) {
+          +                turning = false;
+          +                loading.setVisibility(View.GONE);
+          +                back();
+          +                HookStatus.threw(StoryGrid.ROUTE, "story grid turn", failure);
+          +            }
+          +        }, StoryGrid.LOOK_MS);
+          +    }
+          +
+          +    private void arrive(StoryGrid.Bound front, List<Object> found, int step) {
+          +        turning = false;
+          +        current = front;
+          +        stories.clear();
+          +        stories.addAll(found);
+          +        title();
+          +        loading.setVisibility(View.GONE);
+          +        grid.animate().cancel();
+          +        ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
+          +        grid.setSelection(0);
+          +        grid.setTranslationX(step * width());
+          +        grid.setVisibility(View.VISIBLE);
+          +        grid.animate().translationX(0).setDuration(180).start();
+          +        settled();
+          +    }
+          +
+          +    /** Puts the grid back where it was before a drag. */
+          +    private void back() {
+          +        grid.setVisibility(View.VISIBLE);
+          +        grid.animate().translationX(0).setDuration(140).start();
+          +    }
+          +
+          +    private int width() {
+          +        return Math.max(1, activity.getResources().getDisplayMetrics().widthPixels);
+          +    }
+          +
+          +    /** The whole screen of the grid, where a drag to the side moves the grid and goes to the next person. */
+          +    private final class Page extends LinearLayout {
+          +        private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+          +        private float downX;
+          +        private float downY;
+          +        private boolean dragging;
+          +
+          +        Page() {
+          +            super(activity);
+          +        }
+          +
+          +        private boolean sideways(MotionEvent event) {
+          +            float dx = Math.abs(event.getX() - downX);
+          +            return !turning && dx > slop && dx > Math.abs(event.getY() - downY) * 1.3f;
+          +        }
+          +
+          +        @Override
+          +        public boolean onInterceptTouchEvent(MotionEvent event) {
+          +            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+          +                downX = event.getX();
+          +                downY = event.getY();
+          +                dragging = false;
+          +            } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE && sideways(event)) {
+          +                dragging = true;
+          +                return true;
+          +            }
+          +            return false;
+          +        }
+          +
+          +        @Override
+          +        @SuppressLint("ClickableViewAccessibility") // The drag has no tap to stand for.
+          +        public boolean onTouchEvent(MotionEvent event) {
+          +            float dx = event.getX() - downX;
+          +            switch (event.getActionMasked()) {
+          +                case MotionEvent.ACTION_MOVE:
+          +                    if (!dragging && sideways(event)) dragging = true;
+          +                    if (dragging && !turning) grid.setTranslationX(dx);
+          +                    break;
+          +                case MotionEvent.ACTION_UP:
+          +                    if (dragging && !turning) {
+          +                        // A quick flick needs less of the screen than a slow drag.
+          +                        boolean quick = event.getEventTime() - event.getDownTime() < 300;
+          +                        if (Math.abs(dx) > getWidth() * (quick ? 0.1f : 0.25f)) turn(dx < 0 ? 1 : -1);
+          +                        else back();
+          +                    }
+          +                    dragging = false;
+          +                    break;
+          +                case MotionEvent.ACTION_CANCEL:
+          +                    if (dragging && !turning) back();
+          +                    dragging = false;
+          +                    break;
+          +                default:
+          +                    break;
+          +            }
+          +            return true;
+          +        }
           +    }
           +
           +    // ---- the grid ----------------------------------------------------------------------------------
@@ -1536,7 +1965,7 @@ jobs:
           +            fill(dialog.getWindow());
           +            dialog.setOnDismissListener(gone -> {
           +                stop();
-          +                grid.smoothScrollToPosition(this.at);
+          +                if (this.at < stories.size()) grid.smoothScrollToPosition(this.at);
           +            });
           +            bind();
           +        }
@@ -1623,6 +2052,10 @@ jobs:
           +                } else if (step != 0 && at + step >= 0 && at + step < stories.size()) {
           +                    at += step;
           +                    bind();
+          +                } else if (step != 0 && Math.abs(event.getX() - downX) >= Dim.dp(48)) {
+          +                    // A swipe past the last or first story goes on to the next person.
+          +                    dialog.dismiss();
+          +                    turn(step);
           +                }
           +            }
           +            return true;
@@ -2127,10 +2560,10 @@ jobs:
           +}
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java
           new file mode 100644
-          index 000000000..91f705c99
+          index 000000000..0b08afac6
           --- /dev/null
           +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java
-          @@ -0,0 +1,191 @@
+          @@ -0,0 +1,244 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -2216,11 +2649,12 @@ jobs:
           +            }
           +        };
           +        StoryGrid.onScreen = root -> root == here;
-          +        StoryGrid.opener = (on, viewer, stories, root) -> opened.add(stories);
+          +        StoryGrid.opener = (on, viewer, bound, stories) -> opened.add(stories);
           +    }
           +
           +    @After
           +    public void restore() {
+          +        StoryGridScreen.pages = StoryGridScreen.PAGER;
           +        StoryGrid.resetForTests();
           +        StoryListHold.forget();
           +        Settings.STORY_GRID.resetToDefault();
@@ -2309,6 +2743,58 @@ jobs:
           +        assertFalse(StoryGridScreen.isOpen());
           +        assertEquals(1, activity.backs);
           +        assertFalse(playback.contains("play"));
+          +    }
+          +
+          +    /** A swipe turns the viewer's own pager under the grid, which then holds the next person's stories. */
+          +    @Test
+          +    public void aSwipeGoesToTheNextPersonAndStopsAtTheEnds() {
+          +        int[] at = {0};
+          +        List<Integer> steps = new ArrayList<>();
+          +        StoryGridScreen.pages = new StoryGridScreen.Pages() {
+          +            @Override public int index(View page) {
+          +                return at[0];
+          +            }
+          +
+          +            @Override public int count(View page) {
+          +                return 2;
+          +            }
+          +
+          +            @Override public void go(View page, int step) {
+          +                steps.add(step);
+          +                at[0] += step;
+          +            }
+          +        };
+          +        Object viewer = new Object();
+          +        StoryGrid.opener = StoryGridScreen::open;
+          +        List<Object> ana = reel("a1", "a2");
+          +        List<Object> bia = reel("b1", "b2", "b3");
+          +        StoryGrid.bound("a1", here, ana, session);
+          +        StoryGrid.bound("b1", beside, bia, session);
+          +        StoryListHold.viewerShown(viewer);
+          +        wait(500);
+          +        StoryGridScreen screen = StoryGridScreen.shownForTests();
+          +
+          +        screen.turn(-1);
+          +        assertTrue("nobody before the first", steps.isEmpty());
+          +
+          +        screen.turn(1);
+          +        wait(300);
+          +        assertEquals("still loading: the page isn't on screen", 2, screen.stories.size());
+          +        StoryGrid.onScreen = root -> root == beside;
+          +        wait(500);
+          +        assertEquals(Arrays.asList(1), steps);
+          +        assertEquals(Arrays.asList("media b1", "media b2", "media b3"), screen.stories);
+          +        assertEquals(3, screen.grid.getAdapter().getCount());
+          +
+          +        bia.add("b4");
+          +        wait(3000);
+          +        assertEquals("one loaded late joins", 4, screen.stories.size());
+          +
+          +        screen.turn(1);
+          +        assertEquals("nobody after the last", 1, steps.size());
+          +        screen.dialog.cancel();
+          +        wait(100);
+          +        assertEquals(1, activity.backs);
           +    }
           +
           +    @Test
@@ -2585,7 +3071,7 @@ jobs:
       - name: Guardar o arquivo .mpp
         uses: actions/upload-artifact@v4
         with:
-          name: hushgram-corrigido-v6
+          name: hushgram-corrigido-v7
           path: patches/build/release/*.mpp
           if-no-files-found: error
 
