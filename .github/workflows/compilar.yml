@@ -858,10 +858,10 @@ jobs:
           +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java
           new file mode 100644
-          index 000000000..ca26784c1
+          index 000000000..f979f7050
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/MutedStories.java
-          @@ -0,0 +1,137 @@
+          @@ -0,0 +1,207 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -872,9 +872,13 @@ jobs:
           +
           +import java.lang.ref.WeakReference;
           +import java.util.ArrayList;
+          +import java.util.Collections;
+          +import java.util.IdentityHashMap;
           +import java.util.List;
+          +import java.util.Set;
           +import java.util.function.BiConsumer;
           +
+          +import app.hushgram.extension.instagram.download.InstagramMedia;
           +import app.hushgram.extension.instagram.settings.FamilyNames;
           +import app.hushgram.extension.instagram.settings.Settings;
           +import app.hushgram.extension.shared.Logger;
@@ -892,6 +896,10 @@ jobs:
           + * row again at once ({@link #push}) with nothing asked of the server. Your own story, lives and
           + * anything that can't be read stay. While no loaded reel is of a muted account the list goes through
           + * as it came. Nothing is sent and nothing is marked seen by the switch itself.
+          + *
+          + * <p>Instagram opens a muted account's story alone, with nobody to swipe to, going by the reel's own
+          + * muted flag. So while the row shows only muted accounts their flags are held off, on this phone only,
+          + * and the viewer takes the whole row as it does for anyone else. They're put back with the row.
           + */
           +public final class MutedStories {
           +    static final String SHOWN = "muted stories shown on their own";
@@ -919,11 +927,68 @@ jobs:
           +            if (holder != null && reels != null) {
           +                controller = new WeakReference<>(holder);
           +                whole = new ArrayList<>(reels);
+          +                hold(reels);
           +            }
           +        } catch (Throwable failure) {
           +            HookStatus.threw(FamilyNames.STORIES_TRAY, "muted stories row", failure);
           +        }
           +        return WatchedStories.hide(holder, reels);
+          +    }
+          +
+          +    /** The reels whose muted flag is held off, by the very reel. Guarded by itself. */
+          +    private static final Set<Object> heldOff = Collections.newSetFromMap(new IdentityHashMap<>());
+          +
+          +    static boolean heldOff(Object reel) {
+          +        synchronized (heldOff) {
+          +            return !heldOff.isEmpty() && heldOff.contains(reel);
+          +        }
+          +    }
+          +
+          +    /** Holds the muted flags of [reels] off while the row shows only them, and puts them back otherwise. */
+          +    private static void hold(@Nullable List<Object> reels) {
+          +        TrayAccounts.Reader reader = TrayAccounts.reader();
+          +        synchronized (heldOff) {
+          +            if (!on()) {
+          +                for (Object reel : heldOff) reader.mute(reel, true);
+          +                heldOff.clear();
+          +                return;
+          +            }
+          +            if (reels == null) return;
+          +            for (Object reel : reels) {
+          +                // A new tray from the server sets the flag again.
+          +                if (reel == null || !reader.muted(reel)) continue;
+          +                reader.mute(reel, false);
+          +                heldOff.add(reel);
+          +            }
+          +        }
+          +    }
+          +
+          +    /**
+          +     * The username of the muted account [step] on from [name]'s in the row, 1 or -1, or null when
+          +     * there's none or the row doesn't show only muted accounts. Never throws.
+          +     */
+          +    @Nullable
+          +    static String beside(String name, int step) {
+          +        try {
+          +            Object holder = controller.get();
+          +            List<Object> reels = whole;
+          +            if (!on() || holder == null || reels == null || name.isEmpty()) return null;
+          +            TrayAccounts.Reader reader = TrayAccounts.reader();
+          +            Object session = reader.session(holder);
+          +            if (session == null) return null;
+          +            List<String> names = new ArrayList<>();
+          +            for (Object reel : reels) {
+          +                if (reel == null || !TrayAccounts.mutedStory(session, reel, reader)) continue;
+          +                Object user = TrayAccounts.owner(reel);
+          +                String username = user == null ? null : InstagramMedia.username(user);
+          +                if (username != null && !username.isEmpty()) names.add(username);
+          +            }
+          +            int at = names.indexOf(name);
+          +            return at < 0 || at + step < 0 || at + step >= names.size() ? null : names.get(at + step);
+          +        } catch (Throwable failure) {
+          +            HookStatus.threw(FamilyNames.STORIES_TRAY, "muted stories beside", failure);
+          +            return null;
+          +        }
           +    }
           +
           +    /** Whether the button is offered: its switch on, HushGram running and the muted flag found in this build. */
@@ -946,6 +1011,7 @@ jobs:
           +            HookStatus.invoked(FamilyNames.STORIES_TRAY);
           +            if (only) {
           +                only = false;
+          +                hold(null);
           +                redraw();
           +                HookStatus.counted(FamilyNames.STORIES_TRAY, BACK);
           +                return -1;
@@ -956,6 +1022,7 @@ jobs:
           +                return 0;
           +            }
           +            only = true;
+          +            hold(whole);
           +            redraw();
           +            HookStatus.counted(FamilyNames.STORIES_TRAY, SHOWN);
           +            Logger.printDebug(() -> "Muted stories: the row shows " + found + " muted accounts");
@@ -994,6 +1061,9 @@ jobs:
           +
           +    static void resetForTests() {
           +        pusher = MutedStories::push;
+          +        synchronized (heldOff) {
+          +            heldOff.clear();
+          +        }
           +        only = false;
           +        whole = null;
           +        controller = new WeakReference<>(null);
@@ -1013,10 +1083,10 @@ jobs:
                static void bind(@Nullable Object item, @Nullable Object holder, Reader reader, BooleanSupplier on,
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
           new file mode 100644
-          index 000000000..697cd071e
+          index 000000000..db9305929
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
-          @@ -0,0 +1,337 @@
+          @@ -0,0 +1,342 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -1151,6 +1221,11 @@ jobs:
           +        } catch (Throwable failure) {
           +            HookStatus.threw(ROUTE, HOOK, failure);
           +        }
+          +    }
+          +
+          +    /** The grid is up over [viewer] already, so it isn't opened by itself there again. */
+          +    static void offered(@Nullable Object viewer) {
+          +        offered = new WeakReference<>(viewer);
           +    }
           +
           +    /** The next viewer, opened by a link out of the grid, opens as Instagram has it. */
@@ -1356,10 +1431,10 @@ jobs:
           +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
           new file mode 100644
-          index 000000000..788af93cf
+          index 000000000..ce2badc48
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
-          @@ -0,0 +1,773 @@
+          @@ -0,0 +1,816 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -1450,7 +1525,7 @@ jobs:
           +    final GridView grid;
           +    final List<Object> stories;
           +    private final Activity activity;
-          +    private final WeakReference<Object> viewer;
+          +    private WeakReference<Object> viewer;
           +    /** The person the grid shows, whose page is on screen under it. */
           +    private StoryGrid.Bound current;
           +    private final TextView who;
@@ -1561,7 +1636,7 @@ jobs:
           +
           +    private void play() {
           +        try {
-          +            Object held = viewer.get();
+          +            Object held = turning ? StoryListHold.viewer() : viewer.get();
           +            if (held != null) StoryListHold.playback.play(held);
           +        } catch (Throwable failure) {
           +            HookStatus.threw(StoryGrid.ROUTE, "story grid play", failure);
@@ -1667,6 +1742,14 @@ jobs:
           +            View page = current.root.get();
           +            if (turning || closed) return;
           +            int at = page == null ? -1 : pages.index(page);
+          +            if (at < 0 || at + step < 0 || at + step >= pages.count(page)) {
+          +                // A muted account's story Instagram opened alone: the next one is opened by its own link.
+          +                String next = stories.isEmpty() ? null : MutedStories.beside(StoryGridMedia.owner(stories.get(0)), step);
+          +                if (next != null) {
+          +                    follow(next, step);
+          +                    return;
+          +                }
+          +            }
           +            if (at < 0) {
           +                back();
           +                Utils.showToastShort("N\u00E3o deu para passar de pessoa");
@@ -1680,11 +1763,7 @@ jobs:
           +            }
           +            turning = true;
           +            HookStatus.counted(StoryGrid.ROUTE, "story grid went to another person");
-          +            grid.animate().translationX(-step * width()).setDuration(140).withEndAction(() -> {
-          +                if (!turning) return;
-          +                grid.setVisibility(View.INVISIBLE);
-          +                loading.setVisibility(View.VISIBLE);
-          +            }).start();
+          +            slideOut(step);
           +            pages.go(page, step);
           +            look(page, at, current.reel.get(), step, 0);
           +        } catch (Throwable failure) {
@@ -1694,12 +1773,48 @@ jobs:
           +        }
           +    }
           +
+          +    private void slideOut(int step) {
+          +        grid.animate().translationX(-step * width()).setDuration(140).withEndAction(() -> {
+          +            if (!turning) return;
+          +            grid.setVisibility(View.INVISIBLE);
+          +            loading.setVisibility(View.VISIBLE);
+          +        }).start();
+          +    }
+          +
+          +    /** How long the viewer left takes to close before the next one opens. */
+          +    private static final long LEAVE_MS = 350;
+          +    /** Stands for "any page will do" in {@link #look}: the story comes up in a viewer of its own. */
+          +    private static final int ANY = -2;
+          +
+          +    /** Goes to [name]'s stories by their link, closing the viewer under the grid for the one it opens. */
+          +    @SuppressWarnings("deprecation") // onBackPressed hands Back to Instagram's own handling.
+          +    private void follow(String name, int step) {
+          +        turning = true;
+          +        HookStatus.counted(StoryGrid.ROUTE, "story grid opened the next muted person by link");
+          +        View page = current.root.get();
+          +        Object reel = current.reel.get();
+          +        slideOut(step);
+          +        activity.onBackPressed();
+          +        Utils.runOnMainThreadDelayed(() -> {
+          +            try {
+          +                if (closed) return;
+          +                Uri link = Uri.parse("https://www.instagram.com/stories/" + Uri.encode(name) + "/");
+          +                activity.startActivity(new Intent(Intent.ACTION_VIEW, link).setPackage(activity.getPackageName()));
+          +                look(page, ANY, reel, step, 0);
+          +            } catch (Throwable failure) {
+          +                turning = false;
+          +                HookStatus.threw(StoryGrid.ROUTE, "story grid link", failure);
+          +                dialog.dismiss();
+          +            }
+          +        }, LEAVE_MS);
+          +    }
+          +
           +    /** Waits for the page [step] on from page [at] to be on screen with its stories, [reel] being the one left. */
           +    private void look(View page, int at, @Nullable Object reel, int step, int looks) {
           +        Utils.runOnMainThreadDelayed(() -> {
           +            try {
           +                if (closed) return;
-          +                int now = pages.index(page);
+          +                int now = at == ANY ? 0 : pages.index(page);
           +                StoryGrid.Bound front = StoryGrid.front();
           +                Object next = front == null ? null : front.reel.get();
           +                List<Object> found = now == at || next == null || next == reel ? null : StoryGrid.stories(front);
@@ -1713,7 +1828,7 @@ jobs:
           +                } else {
           +                    if (looks == KICK) play();
           +                    // A page with no stories of anyone's, an ad's or a card's, is passed by.
-          +                    if (looks == PASS && now >= 0 && now != at && now + step >= 0 && now + step < pages.count(page)) pages.go(page, step);
+          +                    if (looks == PASS && at != ANY && now >= 0 && now != at && now + step >= 0 && now + step < pages.count(page)) pages.go(page, step);
           +                    look(page, at, reel, step, looks + 1);
           +                }
           +            } catch (Throwable failure) {
@@ -1728,6 +1843,9 @@ jobs:
           +    private void arrive(StoryGrid.Bound front, List<Object> found, int step) {
           +        turning = false;
           +        current = front;
+          +        Object shown = StoryListHold.viewer();
+          +        if (shown != null) viewer = new WeakReference<>(shown);
+          +        StoryGrid.offered(shown);
           +        stories.clear();
           +        stories.addAll(found);
           +        title();
@@ -2168,10 +2286,33 @@ jobs:
                        HookStatus.threw(FamilyNames.STORY_DOWNLOAD, HOOK, failure);
                    }
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
-          index f393fef18..455377022 100644
+          index f393fef18..4507c8160 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/TrayAccounts.java
-          @@ -94,13 +94,14 @@ public final class TrayAccounts {
+          @@ -59,6 +59,10 @@ public final class TrayAccounts {
+                   /** Whether [reel] is of an account you've muted. */
+                   boolean muted(Object reel);
+           
+          +        /** Sets [reel]'s own muted flag, on this phone only. */
+          +        default void mute(Object reel, boolean muted) {
+          +        }
+          +
+                   /** {@link #PROFESSIONAL}, {@link #PERSONAL} or {@link #UNSAID} for [reel]'s owner. */
+                   int professional(Object reel);
+               }
+          @@ -79,6 +83,11 @@ public final class TrayAccounts {
+                       return TrayAccounts.muted(reel) != 0;
+                   }
+           
+          +        @Override
+          +        public void mute(Object reel, boolean muted) {
+          +            TrayAccounts.setMuted(reel, muted);
+          +        }
+          +
+                   @Override
+                   public int professional(Object reel) {
+                       return professionalOf(reel);
+          @@ -94,13 +103,14 @@ public final class TrayAccounts {
                 * is left out. Never throws.
                 */
                static List<Object> hide(Object holder, List<Object> reels) {
@@ -2187,7 +2328,7 @@ jobs:
                        boolean muted = mutedOn.getAsBoolean();
                        boolean pages = pagesOn.getAsBoolean();
                        if (!muted && !pages) return reels;
-          @@ -140,6 +141,46 @@ public final class TrayAccounts {
+          @@ -140,11 +150,56 @@ public final class TrayAccounts {
                    }
                }
            
@@ -2208,7 +2349,7 @@ jobs:
           +            int state = reader.seen(session, reel);
           +            if (state != 0 && state != 1) {
           +                kept.add(reel);
-          +            } else if (reader.muted(reel)) {
+          +            } else if (isMuted(reel, reader)) {
           +                kept.add(reel);
           +                found++;
           +            }
@@ -2219,7 +2360,12 @@ jobs:
           +    /** Whether [reel] is an ordinary story reel of an account you've muted. */
           +    static boolean mutedStory(Object session, Object reel, Reader reader) {
           +        int state = reader.seen(session, reel);
-          +        return (state == 0 || state == 1) && reader.muted(reel);
+          +        return (state == 0 || state == 1) && isMuted(reel, reader);
+          +    }
+          +
+          +    /** Whether [reel] is of a muted account, its flag held off by {@link MutedStories} for now or not. */
+          +    private static boolean isMuted(Object reel, Reader reader) {
+          +        return MutedStories.heldOff(reel) || reader.muted(reel);
           +    }
           +
           +    /** Stands in for the patched stubs in {@link MutedStories}' tests, or null to ask them. */
@@ -2234,6 +2380,23 @@ jobs:
                /** Why [reel] goes, {@link #MUTED} or {@link #PAGE}, or null when it stays. */
                private static String why(Object session, Object reel, boolean muted, boolean pages, Reader reader) {
                    int state = reader.seen(session, reel);
+                   if (state != 0 && state != 1) return null;
+          -        if (muted && reader.muted(reel)) return MUTED;
+          +        if (muted && isMuted(reel, reader)) return MUTED;
+                   if (pages && reader.professional(reel) == PROFESSIONAL) return PAGE;
+                   return null;
+               }
+          @@ -204,6 +259,10 @@ public final class TrayAccounts {
+                   return 0;
+               }
+           
+          +    /** Sets [reel]'s own muted flag. The patch writes the body. Does nothing as built. */
+          +    static void setMuted(Object reel, boolean muted) {
+          +    }
+          +
+               /** The account whose reel [reel] is, a User, or null. The patch writes the body. Null as built. */
+               static Object owner(Object reel) {
+                   return null;
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/download/StoryGridMediaTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/download/StoryGridMediaTest.java
           new file mode 100644
           index 000000000..7fff556e9
@@ -2439,10 +2602,10 @@ jobs:
                    LinearLayout column = new LinearLayout(activity);
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java
           new file mode 100644
-          index 000000000..765619037
+          index 000000000..f80af6313
           --- /dev/null
           +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java
-          @@ -0,0 +1,115 @@
+          @@ -0,0 +1,140 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -2456,7 +2619,9 @@ jobs:
           +
           +import java.util.ArrayList;
           +import java.util.Arrays;
+          +import java.util.HashSet;
           +import java.util.List;
+          +import java.util.Set;
           +
           +import org.junit.After;
           +import org.junit.Before;
@@ -2477,6 +2642,8 @@ jobs:
           +    private static final Object VIEWER = new Object();
           +
           +    private List<Object> drawn;
+          +    /** The reels whose own muted flag is off for now. */
+          +    private final Set<Object> off = new HashSet<>();
           +
           +    @Before
           +    public void standIn() {
@@ -2492,7 +2659,12 @@ jobs:
           +            }
           +
           +            @Override public boolean muted(Object reel) {
-          +                return reel.toString().startsWith("quiet");
+          +                return reel.toString().startsWith("quiet") && !off.contains(reel);
+          +            }
+          +
+          +            @Override public void mute(Object reel, boolean muted) {
+          +                if (muted) off.remove(reel);
+          +                else off.add(reel);
           +            }
           +
           +            @Override public int professional(Object reel) {
@@ -2540,6 +2712,22 @@ jobs:
           +        assertEquals(Arrays.asList("own", "quiet1", "live", "quiet2"), drawn);
           +        MutedStories.toggle();
           +        assertEquals(Arrays.asList("own", "ana", "live", "bia"), drawn);
+          +    }
+          +
+          +    /** Instagram opens a reel it reads as muted alone, so none reads so while the row is theirs. */
+          +    @Test
+          +    public void theirFlagsAreHeldOffOnlyWhileTheRowIsTheirs() {
+          +        MutedStories.tray(CONTROLLER, row());
+          +        MutedStories.toggle();
+          +        assertEquals(new HashSet<>(Arrays.asList("quiet1", "quiet2")), off);
+          +
+          +        off.clear(); // a new tray from the server
+          +        assertEquals(Arrays.asList("own", "quiet1", "live", "quiet2"), MutedStories.tray(CONTROLLER, row()));
+          +        assertEquals(new HashSet<>(Arrays.asList("quiet1", "quiet2")), off);
+          +
+          +        MutedStories.toggle();
+          +        assertTrue(off.isEmpty());
+          +        assertEquals(row(), drawn);
           +    }
           +
           +    @Test
@@ -3053,6 +3241,30 @@ jobs:
            
                // Each read of the tray in the viewer's reload, last first so the earlier places stay put.
                for (read in found.reads.sortedByDescending { it.at }) {
+          diff --git a/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/TrayAccountsHooks.kt b/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/TrayAccountsHooks.kt
+          index e14fea3bf..a79f20ecb 100644
+          --- a/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/TrayAccountsHooks.kt
+          +++ b/patches/src/main/kotlin/app/morphe/patches/instagram/stories/tray/TrayAccountsHooks.kt
+          @@ -191,6 +191,19 @@ internal fun BytecodePatchContext.fillReelMuted(found: ReelMuted) {
+                       return v0
+                   """,
+               )
+          +    // The muted stories button holds the flag off while the row shows only muted accounts.
+          +    fillStub(
+          +        TRAY_ACCOUNTS, "setMuted", "V", 3,
+          +        """
+          +            instance-of v0, p0, ${found.reelClass}
+          +            if-eqz v0, :none
+          +            check-cast p0, ${found.reelClass}
+          +            iput-boolean p1, p0, ${found.field}
+          +            :none
+          +            return-void
+          +        """,
+          +        listOf(ACCOUNTS_OBJECT, "Z"),
+          +    )
+           }
+           
+           /**
           FIM_DO_PATCH
           git apply --verbose "$RUNNER_TEMP/fix.patch"
           # A lista do autor nao traz o checksum de alguns arquivos de descricao (.pom/.module).
@@ -3071,7 +3283,7 @@ jobs:
       - name: Guardar o arquivo .mpp
         uses: actions/upload-artifact@v4
         with:
-          name: hushgram-corrigido-v7
+          name: hushgram-corrigido-v8
           path: patches/build/release/*.mpp
           if-no-files-found: error
 
