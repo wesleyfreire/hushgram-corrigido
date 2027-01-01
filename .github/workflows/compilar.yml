@@ -450,6 +450,140 @@ jobs:
                            ViewGroup group = (ViewGroup) view;
                            for (int i = 0; i < group.getChildCount(); i++) {
                                View child = group.getChildAt(i);
+          diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/misc/GlassScreens.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/misc/GlassScreens.java
+          index 70430640b..d61751546 100644
+          --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/misc/GlassScreens.java
+          +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/misc/GlassScreens.java
+          @@ -200,6 +200,8 @@ public final class GlassScreens {
+               private static boolean onActivity;
+               /** Whether the top band sits under the Messages, Explore or profile top bar now, counted once each time (#1070). */
+               private static boolean onTopBar;
+          +    /** The top bar, Search's bar or Home's header the top band sits under, followed each frame (#1160, #1083). */
+          +    private static WeakReference<View> topBarAnchor = new WeakReference<>(null);
+               /** The sheet holder, the backgrounds thinned in the sheet showing in it, and the views blurred behind it. */
+               private static WeakReference<View> sheetHolder = new WeakReference<>(null);
+               private static final Map<View, Thinned> THINNED = new WeakHashMap<>();
+          @@ -667,6 +669,7 @@ public final class GlassScreens {
+                   boolean onPage = activity && screen != null && activityShown(decor);
+                   boolean edges = !onPage && screens && screen != null && onHomeOrSearch(decor);
+                   int underTopBar = !onPage && !edges && tops && screen != null ? topBarBandStart(decor, screen) : -1;
+          +        if (underTopBar < 0) topBarAnchor = new WeakReference<>(null);
+                   boolean shows = screen != null && (onPage || edges || underTopBar >= 0) && !reelOnScreen(decor)
+                           && GlassTabBar.storyShownOnTop(decor) == null;
+                   if (!shows) {
+          @@ -676,7 +679,7 @@ public final class GlassScreens {
+                   float density = screen.getResources().getDisplayMetrics().density;
+                   int height = screen.getHeight();
+                   int topFrom = onPage ? activityBandStart(decor, screen) : edges ? topBandStart(decor, screen) : underTopBar;
+          -        int topTo = topFrom < 0 ? -1 : topFrom + Math.round(SCREEN_TOP_DP * density);
+          +        int topTo = topFrom < 0 ? -1 : bandEnd(topFrom, topBarAnchor.get(), density);
+                   int bottom = (onPage && !pushed) || edges ? Math.min(Math.round(SCREEN_BOTTOM_DP * density) + barRoom(bar, screen), height / 2) : 0;
+                   if (bandsHost.get() != screen || bandsBar.get() != bar || bands == null) {
+                       takeBandsOff();
+          @@ -703,8 +706,12 @@ public final class GlassScreens {
+               static int topBarBandStart(View decor, View screen) {
+                   for (String name : TOP_BARS) {
+                       View bar = firstOnScreen(decor, name);
+          -            if (bar != null) return bottomOn(bar, screen);
+          +            if (bar != null) {
+          +                topBarAnchor = new WeakReference<>(bar);
+          +                return bottomOn(bar, screen);
+          +            }
+                   }
+          +        topBarAnchor = new WeakReference<>(null);
+                   return -1;
+               }
+           
+          @@ -765,28 +772,51 @@ public final class GlassScreens {
+           
+               /**
+                * Where the frosted top band starts on [screen]: under Home's header when its see-through top bar is off (it
+          -     * has its own soft edge when on), or under Search's bar, or -1 for no band.
+          +     * has its own soft edge when on), or under Search's bar, or -1 for no band. The band then follows that header
+          +     * or bar every frame ({@link #followTopBar}): both slide away as their screen scrolls, and a band placed only on
+          +     * each search jumped after them in steps (#1083).
+                */
+               static int topBandStart(View decor, View screen) {
+          +        topBarAnchor = new WeakReference<>(null);
+                   if (tabPicked(decor, FEED_TAB)) {
+                       if (Settings.SEE_THROUGH_HOME_TOP_BAR.get()) return -1;
+          -            View header = firstOnScreen(decor, HOME_BAR);
+          -            return header == null ? -1 : bottomOn(header, screen);
+          +            return startUnder(firstOnScreen(decor, HOME_BAR), screen);
+                   }
+                   for (String name : SEARCH_BARS) {
+                       View bar = firstOnScreen(decor, name);
+          -            if (bar != null) return bottomOn(bar, screen);
+          +            if (bar != null) return startUnder(bar, screen);
+                   }
+                   return -1;
+               }
+           
+          +    /** Where the top band starts on [screen] under [bar], which it follows from now on, or -1 with no bar. */
+          +    private static int startUnder(@Nullable View bar, View screen) {
+          +        if (bar == null) return -1;
+          +        topBarAnchor = new WeakReference<>(bar);
+          +        return bottomOn(bar, screen);
+          +    }
+          +
+          +    /**
+          +     * Where the top band starting at [from] ends. Under a header cut short as it slides away ([anchor]), the band
+          +     * reaches over the status bar the header was lowered by too, so the clock stays readable with nothing under it cut.
+          +     */
+          +    static int bandEnd(int from, @Nullable View anchor, float density) {
+          +        int room = anchor == null || anchor.getClipBounds() == null ? 0 : anchor.getPaddingTop();
+          +        return Math.max(from, room) + Math.round(SCREEN_TOP_DP * density);
+          +    }
+          +
+               /** [view]'s bottom edge in [screen]'s coordinates, 0 when it's above it, or -1 when it's past its foot. */
+               static int bottomOn(View view, View screen) {
+                   int[] viewAt = new int[2];
+                   int[] screenAt = new int[2];
+                   view.getLocationInWindow(viewAt);
+                   screen.getLocationInWindow(screenAt);
+          -        int bottom = viewAt[1] + view.getHeight() - screenAt[1];
+          +        // See-through status bar lowers Home's header below the clock and cuts it short as it slides away, so what's
+          +        // still seen of it ends above its own bottom edge. Going by that edge left the band starting in a hard line
+          +        // under the clock once the header was gone.
+          +        Rect cut = view.getClipBounds();
+          +        int height = cut == null ? view.getHeight() : Math.max(0, Math.min(view.getHeight(), cut.bottom));
+          +        int bottom = viewAt[1] + height - screenAt[1];
+                   return bottom >= screen.getHeight() ? -1 : Math.max(0, bottom);
+               }
+           
+          @@ -804,9 +834,24 @@ public final class GlassScreens {
+                   View host = bandsHost.get();
+                   View bar = bandsBar.get();
+                   if (drawn == null || host == null || bar == null || host.getParent() != bar.getParent()) return;
+          +        followTopBar(drawn, host);
+                   drawn.record((ViewGroup) bar.getParent(), host, bar, now);
+               }
+           
+          +    /**
+          +     * Keeps the top band under the bar it was put under as that bar moves, every frame: the Messages, Explore or
+          +     * profile top bar, Search's bar or Home's header. A profile's bar moves as its page scrolls, and Search's bar
+          +     * and Home's header slide away, and a band placed only on each search, 400 ms apart, jumped after them in steps
+          +     * (#1160, #1083). A bar that left the screen leaves the band where it was until the next search.
+          +     */
+          +    static void followTopBar(Bands drawn, View host) {
+          +        View anchor = topBarAnchor.get();
+          +        if (anchor == null || drawn.topFrom < 0 || !anchor.isAttachedToWindow() || !onScreen(anchor)) return;
+          +        int from = bottomOn(anchor, host);
+          +        if (from < 0 || from == drawn.topFrom) return;
+          +        drawn.place(from, bandEnd(from, anchor, host.getResources().getDisplayMetrics().density), drawn.bottomFrom, drawn.bottomTo);
+          +    }
+          +
+               private static void takeBandsOff() {
+                   Bands drawn = bands;
+                   View host = bandsHost.get();
+          @@ -1308,6 +1353,7 @@ public final class GlassScreens {
+                   lookAgain = null;
+                   putOff = false;
+                   watched = new WeakReference<>(null);
+          +        topBarAnchor = new WeakReference<>(null);
+                   searchedAt = -SEARCH_EVERY_MS;
+                   try {
+                       takeAllOff();
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
           index e36276278..65995d722 100644
           --- a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/GhostHeaderButton.java
@@ -733,10 +867,10 @@ jobs:
                                        + "Off or paused, Instagram's own menu returns.")));
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoryGridModeButton.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoryGridModeButton.java
           new file mode 100644
-          index 000000000..a9dc1de18
+          index 000000000..e395ab317
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/settings/StoryGridModeButton.java
-          @@ -0,0 +1,119 @@
+          @@ -0,0 +1,130 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -751,6 +885,8 @@ jobs:
           +import android.widget.LinearLayout;
           +
           +import androidx.annotation.Nullable;
+          +
+          +import java.lang.ref.WeakReference;
           +
           +import app.hushgram.extension.instagram.download.FeedDownloadButton;
           +import app.hushgram.extension.instagram.reels.HomeHeader;
@@ -779,6 +915,15 @@ jobs:
           +        }
           +    }
           +
+          +    /** The button on Home now, to draw again when a story's own buttons change the pick. */
+          +    private static WeakReference<View> shown = new WeakReference<>(null);
+          +
+          +    /** The pick changed, here or over a story. */
+          +    public static void modeChanged() {
+          +        View button = shown.get();
+          +        if (button != null) button.invalidate();
+          +    }
+          +
           +    /** Puts the button in, leaves the one there, or takes it out, as the switch and Pause say. */
           +    public static void place(View header) {
           +        try {
@@ -797,6 +942,7 @@ jobs:
           +                return;
           +            }
           +            if (existing != null) {
+          +                shown = new WeakReference<>(existing);
           +                existing.invalidate();
           +                return;
           +            }
@@ -820,10 +966,8 @@ jobs:
           +    static void press(View view) {
           +        try {
           +            if (!Utils.settingsReady() || HushgramPause.isPaused()) return;
-          +            boolean grid = !Settings.STORY_GRID.get();
-          +            Settings.STORY_GRID.save(grid);
+          +            StoryGrid.setMode(!Settings.STORY_GRID.savedValue());
           +            view.invalidate();
-          +            Utils.showToastShort(grid ? "Stories em grade" : "Stories normais");
           +        } catch (Throwable failure) {
           +            HookStatus.threw(ROUTE, "story grid button tap", failure);
           +            Logger.printException(() -> "Story grid: the button's tap failed", failure);
@@ -852,6 +996,7 @@ jobs:
           +            button.setBackgroundResource(ripple.resourceId);
           +        }
           +        button.setContentDescription("Stories em grade");
+          +        shown = new WeakReference<>(button);
           +        button.setOnClickListener(StoryGridModeButton::press);
           +        return button;
           +    }
@@ -1083,10 +1228,10 @@ jobs:
                static void bind(@Nullable Object item, @Nullable Object holder, Reader reader, BooleanSupplier on,
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
           new file mode 100644
-          index 000000000..db9305929
+          index 000000000..14c6f1981
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGrid.java
-          @@ -0,0 +1,342 @@
+          @@ -0,0 +1,356 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -1117,6 +1262,7 @@ jobs:
           +
           +import app.hushgram.extension.instagram.settings.FamilyNames;
           +import app.hushgram.extension.instagram.settings.Settings;
+          +import app.hushgram.extension.instagram.settings.StoryGridModeButton;
           +import app.hushgram.extension.shared.Logger;
           +import app.hushgram.extension.shared.ResourceIdCache;
           +import app.hushgram.extension.shared.Utils;
@@ -1186,6 +1332,18 @@ jobs:
           +
           +    static boolean on() {
           +        return Utils.settingsReady() && Settings.STORY_GRID.get();
+          +    }
+          +
+          +    /**
+          +     * Picks how everyone's stories open from now on, as a grid or as Instagram has them, and says so when it
+          +     * changes. Every button that goes from one to the other comes here, so the last one tapped is what stays.
+          +     */
+          +    public static void setMode(boolean grid) {
+          +        if (Settings.STORY_GRID.savedValue() == grid) return;
+          +        boolean saved = Settings.STORY_GRID.save(grid);
+          +        Logger.printDebug(() -> "Story grid: stories open " + (grid ? "as a grid" : "as usual") + (saved ? "" : ", not saved"));
+          +        StoryGridModeButton.modeChanged();
+          +        Utils.showToastShort(!saved ? "N\u00E3o deu para salvar o modo" : grid ? "Stories sempre em grade" : "Stories sempre no modo normal");
           +    }
           +
           +    static boolean buttonOn() {
@@ -1344,6 +1502,7 @@ jobs:
           +        try {
           +            if (bound == null || StoryGridScreen.isOpen()) return;
           +            HookStatus.counted(ROUTE, TAPPED);
+          +            setMode(true);
           +            show(StoryListHold.viewer(), bound, stories(bound));
           +        } catch (Throwable failure) {
           +            HookStatus.threw(ROUTE, HOOK, failure);
@@ -1431,10 +1590,10 @@ jobs:
           +}
           diff --git a/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
           new file mode 100644
-          index 000000000..ce2badc48
+          index 000000000..d72140068
           --- /dev/null
           +++ b/extensions/instagram/src/main/java/app/hushgram/extension/instagram/stories/StoryGridScreen.java
-          @@ -0,0 +1,816 @@
+          @@ -0,0 +1,817 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -1564,7 +1723,7 @@ jobs:
           +        count.setTextColor(0xFFA8A8A8);
           +        count.setPaddingRelative(Dim.dp(8), 0, Dim.dp(4), 0);
           +        bar.addView(count);
-          +        TextView normal = action("Ver normal", tap -> playOn());
+          +        TextView normal = action("Modo normal", tap -> playOn());
           +        bar.addView(normal);
           +        page.addView(bar);
           +
@@ -1643,8 +1802,9 @@ jobs:
           +        }
           +    }
           +
-          +    /** Ver normal: the story under the grid goes on as Instagram has it. */
-          +    private void playOn() {
+          +    /** Modo normal: the story under the grid goes on as Instagram has it, and so does everyone's from now on. */
+          +    void playOn() {
+          +        StoryGrid.setMode(false);
           +        playOn = true;
           +        dialog.dismiss();
           +    }
@@ -2600,6 +2760,143 @@ jobs:
                @Test
                public void hidesOnlyTheNamedViewsAndCancelsTheFrameThatWouldShowThem() {
                    LinearLayout column = new LinearLayout(activity);
+          diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/misc/GlassScreensTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/misc/GlassScreensTest.java
+          index e6140d815..6369b1a19 100644
+          --- a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/misc/GlassScreensTest.java
+          +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/misc/GlassScreensTest.java
+          @@ -62,6 +62,8 @@ public class GlassScreensTest {
+               private static final int INBOX_BAR_ID = 0x7f0c0008;
+               private static final int EXPLORE_BAR_ID = 0x7f0c0009;
+               private static final int PROFILE_BAR_ID = 0x7f0c000a;
+          +    private static final int SEARCH_TAB_ID = 0x7f0c000b;
+          +    private static final int FEED_TAB_ID = 0x7f0c000c;
+               private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+               /** The switches, built per call: a static field of Settings would poison the sandbox if Settings failed to load. */
+               private static BooleanSetting[] switches() {
+          @@ -105,6 +107,8 @@ public class GlassScreensTest {
+                   GlassTabBar.idForTests(GlassScreens.INBOX_BAR, null);
+                   GlassTabBar.idForTests(GlassScreens.EXPLORE_BAR, null);
+                   GlassTabBar.idForTests(GlassScreens.PROFILE_BAR, null);
+          +        GlassTabBar.idForTests(GlassTabBar.SEARCH_TAB, null);
+          +        GlassTabBar.idForTests(GlassScreens.FEED_TAB, null);
+                   resetAll();
+               }
+           
+          @@ -272,6 +276,114 @@ public class GlassScreensTest {
+                   assertNull("the switch off", GlassScreens.bandsForTests());
+               }
+           
+          +    /**
+          +     * #1160: a profile's top bar moves as its page scrolls, and the band under it follows on every frame, not only on
+          +     * each search 400 ms apart, which made it jump after the bar in steps.
+          +     */
+          +    @Test
+          +    @Config(qualifiers = "w1080dp-h2000dp")
+          +    public void theBandUnderAProfilesTopBarFollowsItEveryFrame() {
+          +        FrameLayout parent = new FrameLayout(activity);
+          +        FrameLayout screen = new FrameLayout(activity);
+          +        View profileBar = new View(activity);
+          +        profileBar.setId(PROFILE_BAR_ID);
+          +        screen.addView(profileBar, new FrameLayout.LayoutParams(MATCH, 160));
+          +        View tabBar = new View(activity);
+          +        tabBar.setId(TAB_BAR_ID);
+          +        FrameLayout.LayoutParams foot = new FrameLayout.LayoutParams(MATCH, 150);
+          +        foot.gravity = android.view.Gravity.BOTTOM;
+          +        parent.addView(screen, new FrameLayout.LayoutParams(MATCH, MATCH));
+          +        parent.addView(tabBar, foot);
+          +        root.addView(parent, new FrameLayout.LayoutParams(MATCH, MATCH));
+          +        layout();
+          +        Settings.SEE_THROUGH_HOME_TOP_BAR.save(true);
+          +
+          +        GlassScreens.frame(activity);
+          +        GlassScreens.Bands bands = GlassScreens.bandsForTests();
+          +        assertNotNull(bands);
+          +        assertEquals(160, bands.topFrom);
+          +        int length = bands.topTo - bands.topFrom;
+          +        profileBar.setTranslationY(-60);
+          +        GlassScreens.frame(activity);
+          +        assertSame("no new search, the same band", bands, GlassScreens.bandsForTests());
+          +        assertEquals("the band follows the bar at once", 100, bands.topFrom);
+          +        assertEquals("and keeps its length", length, bands.topTo - bands.topFrom);
+          +    }
+          +
+          +    /** Home's header lowered below the clock is cut short as it slides away, and the band goes up with what's left of it. */
+          +    @Test
+          +    public void theBandGoesToTheTopOnceALoweredHeaderIsGone() {
+          +        FrameLayout screen = new FrameLayout(activity);
+          +        View header = new View(activity);
+          +        header.setPadding(0, 130, 0, 0);
+          +        screen.addView(header, new FrameLayout.LayoutParams(MATCH, 273));
+          +        root.addView(screen, new FrameLayout.LayoutParams(MATCH, MATCH));
+          +        layout();
+          +        assertEquals("at rest", 273, GlassScreens.bottomOn(header, screen));
+          +        assertEquals(301, GlassScreens.bandEnd(273, header, 1f));
+          +        header.setTranslationY(-143);
+          +        header.setClipBounds(new android.graphics.Rect(0, 0, header.getWidth(), 143));
+          +        assertEquals("gone: from the very top", 0, GlassScreens.bottomOn(header, screen));
+          +        assertEquals("over the status bar and past it", 158, GlassScreens.bandEnd(0, header, 1f));
+          +    }
+          +
+          +    /**
+          +     * #1083: with Frosted edges on Home and Search on, Search's bar slides away as Explore scrolls, and the band under
+          +     * it follows on every frame, not only on each search 400 ms apart, which made the fade jump after the bar. Home's
+          +     * header, with See-through top bar off, slides away the same way and its band follows it too.
+          +     */
+          +    @Test
+          +    @Config(qualifiers = "w1080dp-h2000dp")
+          +    public void theBandUnderSearchsBarAndHomesHeaderFollowsThemEveryFrame() {
+          +        GlassTabBar.idForTests(GlassTabBar.SEARCH_TAB, SEARCH_TAB_ID);
+          +        GlassTabBar.idForTests(GlassScreens.FEED_TAB, FEED_TAB_ID);
+          +        FrameLayout parent = new FrameLayout(activity);
+          +        FrameLayout screen = new FrameLayout(activity);
+          +        View searchBar = new View(activity);
+          +        searchBar.setId(EXPLORE_BAR_ID);
+          +        screen.addView(searchBar, new FrameLayout.LayoutParams(MATCH, 160));
+          +        View header = new View(activity);
+          +        header.setId(HOME_BAR_ID);
+          +        screen.addView(header, new FrameLayout.LayoutParams(MATCH, 150));
+          +        LinearLayout tabBar = new LinearLayout(activity);
+          +        tabBar.setId(TAB_BAR_ID);
+          +        View feedTab = new View(activity);
+          +        feedTab.setId(FEED_TAB_ID);
+          +        View searchTab = new View(activity);
+          +        searchTab.setId(SEARCH_TAB_ID);
+          +        tabBar.addView(feedTab, new LinearLayout.LayoutParams(0, MATCH, 1f));
+          +        tabBar.addView(searchTab, new LinearLayout.LayoutParams(0, MATCH, 1f));
+          +        FrameLayout.LayoutParams foot = new FrameLayout.LayoutParams(MATCH, 150);
+          +        foot.gravity = android.view.Gravity.BOTTOM;
+          +        parent.addView(screen, new FrameLayout.LayoutParams(MATCH, MATCH));
+          +        parent.addView(tabBar, foot);
+          +        root.addView(parent, new FrameLayout.LayoutParams(MATCH, MATCH));
+          +        searchTab.setSelected(true);
+          +        layout();
+          +        Settings.GLASS_SCREEN_EDGES.save(true);
+          +
+          +        GlassScreens.frame(activity);
+          +        GlassScreens.Bands bands = GlassScreens.bandsForTests();
+          +        assertNotNull(bands);
+          +        assertEquals("under Search's bar", 160, bands.topFrom);
+          +        int length = bands.topTo - bands.topFrom;
+          +        searchBar.setTranslationY(-60);
+          +        GlassScreens.frame(activity);
+          +        assertSame("no new search, the same band", bands, GlassScreens.bandsForTests());
+          +        assertEquals("the band follows Search's bar at once", 100, bands.topFrom);
+          +        assertEquals("and keeps its length", length, bands.topTo - bands.topFrom);
+          +
+          +        searchBar.setTranslationY(0);
+          +        searchTab.setSelected(false);
+          +        feedTab.setSelected(true);
+          +        GlassScreens.check(decor());
+          +        assertEquals("under Home's header", 150, bands.topFrom);
+          +        header.setTranslationY(-50);
+          +        GlassScreens.frame(activity);
+          +        assertEquals("the band follows Home's header at once", 100, bands.topFrom);
+          +        assertEquals("and keeps its length", length, bands.topTo - bands.topFrom);
+          +    }
+          +
+               /**
+                * #1070: with See-through top bar on, the Messages inbox, Explore and a profile get the frosted top band alone,
+                * starting under their own bar, counted once each time it goes there. It comes off with the switch, while paused,
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/MutedStoriesTest.java
           new file mode 100644
           index 000000000..f80af6313
@@ -2748,10 +3045,10 @@ jobs:
           +}
           diff --git a/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java
           new file mode 100644
-          index 000000000..0b08afac6
+          index 000000000..574d27912
           --- /dev/null
           +++ b/extensions/instagram/src/test/java/app/hushgram/extension/instagram/stories/StoryGridTest.java
-          @@ -0,0 +1,244 @@
+          @@ -0,0 +1,270 @@
           +/*
           + * Copyright 2026 HushGram contributors
           + * https://github.com/SysAdminDoc/HushGram
@@ -2983,6 +3280,32 @@ jobs:
           +        screen.dialog.cancel();
           +        wait(100);
           +        assertEquals(1, activity.backs);
+          +    }
+          +
+          +    /** The mode picked anywhere stays for everyone after: Modo normal on the grid, or a story's own grid button. */
+          +    @Test
+          +    public void theModePickedStaysForTheNextPeople() {
+          +        StoryGrid.opener = StoryGridScreen::open;
+          +        Object first = new Object();
+          +        List<Object> ana = reel("a1", "a2");
+          +        StoryGrid.bound("a1", here, ana, session);
+          +        StoryListHold.viewerShown(first);
+          +        wait(500);
+          +        StoryGridScreen.shownForTests().playOn();
+          +        wait(100);
+          +        assertFalse(Settings.STORY_GRID.savedValue());
+          +
+          +        Object second = new Object();
+          +        List<Object> bia = reel("b1", "b2");
+          +        StoryGrid.bound("b1", here, bia, session);
+          +        StoryListHold.viewerShown(second);
+          +        wait(500);
+          +        assertFalse("stays as Instagram has it", StoryGridScreen.isOpen());
+          +
+          +        StoryGrid.tapped(new StoryGrid.Bound(here, "media b1", bia, session));
+          +        assertTrue(StoryGridScreen.isOpen());
+          +        assertTrue("and the grid stays once picked", Settings.STORY_GRID.savedValue());
+          +        StoryGridScreen.shownForTests().dialog.dismiss();
           +    }
           +
           +    @Test
@@ -3283,9 +3606,9 @@ jobs:
       - name: Guardar o arquivo .mpp
         uses: actions/upload-artifact@v4
         with:
-          name: hushgram-corrigido-v8
+          name: hushgram-corrigido-v9
           path: patches/build/release/*.mpp
           if-no-files-found: error
 
       - name: Testar a parte alterada
-        run: bash ./gradlew --no-daemon :extensions:instagram:testDebugUnitTest --tests '*HomeNextPageTest' --tests '*FollowingMixTest' --tests '*MutedStoriesTest' --tests '*TrayAccountsTest' --tests '*WatchedStoriesTest' --tests '*GhostHeaderButtonTest' --tests '*HistoryHeaderButtonTest' --tests '*ViewWatcherTest' --tests '*ViewHiderTest' --tests '*StoryGridTest' --tests '*StoryGridMediaTest' --tests '*StoryDownloadButtonTest' --tests '*StoryListHoldTest'
+        run: bash ./gradlew --no-daemon :extensions:instagram:testDebugUnitTest --tests '*HomeNextPageTest' --tests '*FollowingMixTest' --tests '*MutedStoriesTest' --tests '*TrayAccountsTest' --tests '*WatchedStoriesTest' --tests '*GhostHeaderButtonTest' --tests '*HistoryHeaderButtonTest' --tests '*ViewWatcherTest' --tests '*ViewHiderTest' --tests '*StoryGridTest' --tests '*StoryGridMediaTest' --tests '*StoryDownloadButtonTest' --tests '*StoryListHoldTest' --tests '*GlassScreensTest' --tests '*StatusBarRoomTest'
